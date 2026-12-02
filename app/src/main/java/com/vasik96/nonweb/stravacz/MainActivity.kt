@@ -29,6 +29,10 @@ import com.vasik96.nonweb.stravacz.data.OrderStateStore
 import com.vasik96.nonweb.stravacz.worker.OrderCheckWorker
 import java.util.concurrent.TimeUnit
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,6 +75,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -145,6 +150,8 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 // Formattery a locale se vytvoří jen jednou (dřív se vytvářely při každé rekompozici = lagy).
 private val CS: Locale = Locale.forLanguageTag("cs-CZ")
 private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d. MMMM yyyy", CS)
+private const val LOW_BALANCE_THRESHOLD = 200.0
+
 private val DEADLINE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d. M. HH:mm", CS)
 
 private fun formatPrice(value: Double): String = "%.2f".format(CS, value)
@@ -781,12 +788,18 @@ private fun LoginScreen(
             textAlign = TextAlign.Center
         )
 
-        if (!loading) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Přihlaste se ke své školní jídelně.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        AnimatedVisibility(
+            visible = !loading,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Přihlaste se ke své školní jídelně.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Spacer(Modifier.height(24.dp))
@@ -878,9 +891,7 @@ private fun LoginScreen(
                     }
                 }
 
-                if (error != null) {
-                    ErrorCard(error)
-                }
+                FadingVisibility(value = error) { ErrorCard(it) }
 
                 Button(
                     onClick = onLogin,
@@ -890,16 +901,20 @@ private fun LoginScreen(
                         .height(54.dp),
                     shape = RoundedCornerShape(18.dp)
                 ) {
-                    if (loading) {
-                        WavyCircularIndicator(
-                            Modifier.size(24.dp),
-                            thickness = 3.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Icon(Icons.Default.CloudSync, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Přihlásit se")
+                    Crossfade(targetState = loading, label = "loginButton") { isLoading ->
+                        if (isLoading) {
+                            WavyCircularIndicator(
+                                Modifier.size(24.dp),
+                                thickness = 3.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CloudSync, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Přihlásit se")
+                            }
+                        }
                     }
                 }
             }
@@ -998,7 +1013,11 @@ private fun MenuScreen(
                 .padding(inner)
         ) {
             // Přepínání jídelníčků po týdnech.
-            if (visibleDays.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = visibleDays.isNotEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1103,11 +1122,24 @@ private fun MenuScreen(
                                             Modifier.width(8.dp)
                                         )
 
-                                        Text(
-                                            balance?.let {
+                                        AnimatedContent(
+                                            targetState = balance?.let {
                                                 "Zůstatek ${formatPrice(it)} Kč"
-                                            } ?: "Zůstatek není dostupný"
-                                        )
+                                            } ?: "Zůstatek není dostupný",
+                                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                            label = "balance"
+                                        ) { text -> Text(text) }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = balance != null && balance < LOW_BALANCE_THRESHOLD,
+                                        enter = fadeIn() + expandVertically(),
+                                        exit = fadeOut() + shrinkVertically()
+                                    ) {
+                                        Column {
+                                            Spacer(Modifier.height(10.dp))
+                                            LowBalanceBadge()
+                                        }
                                     }
                                 }
 
@@ -1125,7 +1157,7 @@ private fun MenuScreen(
                             key = "error",
                             contentType = "error"
                         ) {
-                            ErrorCard(error, onRetry)
+                            Box(Modifier.animateItem()) { ErrorCard(error, onRetry) }
                         }
                     }
 
@@ -1137,7 +1169,8 @@ private fun MenuScreen(
                             Text(
                                 "Jídelníček je prázdný.",
                                 style = MaterialTheme
-                                    .typography.titleLarge
+                                    .typography.titleLarge,
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
@@ -1157,23 +1190,29 @@ private fun MenuScreen(
                             )
                         }
 
-                        DayCard(
-                            day = day,
-                            selection = daySelection,
-                            onSelect = onSelect
-                        )
+                        Box(Modifier.animateItem()) {
+                            DayCard(
+                                day = day,
+                                selection = daySelection,
+                                onSelect = onSelect
+                            )
+                        }
                     }
                 }
 
-                if (loading) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = loading,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
                     val thickness = with(LocalDensity.current) { 8.dp.toPx() }
                     val stroke = Stroke(width = thickness, cap = StrokeCap.Round)
 
                     LinearWavyProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(16.dp)
-                            .align(Alignment.TopCenter),
+                            .height(16.dp),
                         stroke = stroke,
                         trackStroke = stroke,
                         amplitude = 0.7f,
@@ -1575,5 +1614,48 @@ private fun ErrorCard(
                 }
             }
         }
+    }
+}
+
+
+/** M3 Expressive styled pill warning that the account balance is running low. */
+@Composable
+private fun LowBalanceBadge() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.error,
+        contentColor = MaterialTheme.colorScheme.onError
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Warning,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Málo peněz – dobij kredit",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+
+/** Fades content in/out while keeping the last non-null value visible during the exit animation. */
+@Composable
+private fun <T : Any> FadingVisibility(value: T?, content: @Composable (T) -> Unit) {
+    var last by remember { mutableStateOf(value) }
+    if (value != null) last = value
+    AnimatedVisibility(
+        visible = value != null,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically()
+    ) {
+        last?.let { content(it) }
     }
 }
