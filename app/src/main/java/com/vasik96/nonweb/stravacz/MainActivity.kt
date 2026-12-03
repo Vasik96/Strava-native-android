@@ -26,6 +26,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vasik96.nonweb.stravacz.data.OrderStateStore
+import com.vasik96.nonweb.stravacz.data.detectExternalChanges
 import com.vasik96.nonweb.stravacz.worker.OrderCheckWorker
 import java.util.concurrent.TimeUnit
 import androidx.compose.animation.AnimatedContent
@@ -310,16 +311,8 @@ private fun StravaApp() {
 
                 val previousState = orderStateStore.loadState()
                 if (previousState.isNotEmpty()) {
-                    val externalChanges = mutableListOf<String>()
-                    val allKeys = previousState.keys.union(state.keys)
-
-                    allKeys.forEach { key ->
-                        val previousMealId = previousState[key]
-                        val currentMealId = state[key]
-                        if (previousMealId != currentMealId) {
-                            externalChanges.add(formatChangeNotificationDesc(key, currentMealId))
-                        }
-                    }
+                    val externalChanges = detectExternalChanges(previousState, state, result)
+                        .map { (key, currentMealId) -> formatChangeNotificationDesc(key, currentMealId) }
 
                     if (externalChanges.isNotEmpty()) {
                         val notifText = externalChanges.joinToString("\n")

@@ -15,6 +15,7 @@ import com.vasik96.nonweb.stravacz.data.CredentialStore
 import com.vasik96.nonweb.stravacz.data.LoginCredentials
 import com.vasik96.nonweb.stravacz.data.MenuDay
 import com.vasik96.nonweb.stravacz.data.OrderStateStore
+import com.vasik96.nonweb.stravacz.data.detectExternalChanges
 import com.vasik96.nonweb.stravacz.data.StravaRepository
 import java.time.Duration
 import java.time.LocalDate
@@ -50,16 +51,8 @@ class OrderCheckWorker(
             val currentState = selectionState(freshMenu)
 
             if (previousState.isNotEmpty()) {
-                val externalChanges = mutableListOf<String>()
-                val allKeys = previousState.keys.union(currentState.keys)
-
-                allKeys.forEach { key ->
-                    val previousMealId = previousState[key]
-                    val currentMealId = currentState[key]
-                    if (previousMealId != currentMealId) {
-                        externalChanges.add(formatChangeDesc(key, currentMealId))
-                    }
-                }
+                val externalChanges = detectExternalChanges(previousState, currentState, freshMenu)
+                    .map { (key, currentMealId) -> formatChangeDesc(key, currentMealId) }
 
                 if (externalChanges.isNotEmpty()) {
                     sendNotification(
