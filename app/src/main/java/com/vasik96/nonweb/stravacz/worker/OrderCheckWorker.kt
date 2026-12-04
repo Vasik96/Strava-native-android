@@ -15,7 +15,8 @@ import com.vasik96.nonweb.stravacz.data.CredentialStore
 import com.vasik96.nonweb.stravacz.data.LoginCredentials
 import com.vasik96.nonweb.stravacz.data.MenuDay
 import com.vasik96.nonweb.stravacz.data.OrderStateStore
-import com.vasik96.nonweb.stravacz.data.detectExternalChanges
+import com.vasik96.nonweb.stravacz.data.confirmedExternalChanges
+import com.vasik96.nonweb.stravacz.data.orderSnapshot
 import com.vasik96.nonweb.stravacz.data.StravaRepository
 import java.time.Duration
 import java.time.LocalDate
@@ -48,10 +49,10 @@ class OrderCheckWorker(
             val freshMenu = repository.fetchMenu()
             val orderStateStore = OrderStateStore(context)
             val previousState = orderStateStore.loadState()
-            val currentState = selectionState(freshMenu)
+            val currentState = orderSnapshot(freshMenu)
 
             if (previousState.isNotEmpty()) {
-                val externalChanges = detectExternalChanges(previousState, currentState, freshMenu)
+                val externalChanges = confirmedExternalChanges(previousState, freshMenu) { repository.fetchMenu() }
                     .map { (key, currentMealId) -> formatChangeDesc(key, currentMealId) }
 
                 if (externalChanges.isNotEmpty()) {
@@ -134,21 +135,6 @@ class OrderCheckWorker(
             "Zaznamenána změna oběda na $formattedDate (mimo aplikaci)"
         }
     }
-
-    private fun selectionState(menu: List<MenuDay>): Map<String, String?> =
-        buildMap {
-            menu.forEach { day ->
-                day.meals
-                    .filterNot { it.isSoup }
-                    .groupBy { it.typeKey }
-                    .forEach { (type, meals) ->
-                        put(
-                            "${day.date}|$type",
-                            meals.firstOrNull { it.ordered }?.id
-                        )
-                    }
-            }
-        }
 
     private fun sendNotification(
         title: String,

@@ -26,7 +26,8 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vasik96.nonweb.stravacz.data.OrderStateStore
-import com.vasik96.nonweb.stravacz.data.detectExternalChanges
+import com.vasik96.nonweb.stravacz.data.confirmedExternalChanges
+import com.vasik96.nonweb.stravacz.data.orderSnapshot
 import com.vasik96.nonweb.stravacz.worker.OrderCheckWorker
 import java.util.concurrent.TimeUnit
 import androidx.compose.animation.AnimatedContent
@@ -311,7 +312,7 @@ private fun StravaApp() {
 
                 val previousState = orderStateStore.loadState()
                 if (previousState.isNotEmpty()) {
-                    val externalChanges = detectExternalChanges(previousState, state, result)
+                    val externalChanges = confirmedExternalChanges(previousState, result) { repository.fetchMenu() }
                         .map { (key, currentMealId) -> formatChangeNotificationDesc(key, currentMealId) }
 
                     if (externalChanges.isNotEmpty()) {
@@ -321,7 +322,7 @@ private fun StravaApp() {
                     }
                 }
 
-                orderStateStore.saveState(state)
+                orderStateStore.saveState(orderSnapshot(result))
 
                 balance = repository.balance
 
@@ -545,7 +546,7 @@ private fun StravaApp() {
 
                                         selected = state
                                         original = state
-                                        orderStateStore.saveState(state)
+                                        orderStateStore.saveState(orderSnapshot(refreshed))
                                         balance = repository.balance
                                         userName = repository.userName
                                     } catch (e: Exception) {
