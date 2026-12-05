@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.vasik96.nonweb.stravacz
 
 import androidx.compose.foundation.clickable
@@ -89,6 +91,8 @@ import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -481,6 +485,7 @@ private fun StravaApp() {
                 actions = {
                     if (loggedIn) {
                         IconButton(
+                            shapes = IconButtonDefaults.shapes(),
                             onClick = { refreshMenu() },
                             enabled = !loading
                         ) {
@@ -488,6 +493,7 @@ private fun StravaApp() {
                         }
 
                         IconButton(
+                            shapes = IconButtonDefaults.shapes(),
                             onClick = { showLogoutDialog = true },
                             enabled = !loading
                         ) {
@@ -511,6 +517,7 @@ private fun StravaApp() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = { selected = original },
                             enabled = !loading,
                             modifier = Modifier.weight(1f)
@@ -519,6 +526,7 @@ private fun StravaApp() {
                         }
 
                         Button(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = {
                                 scope.launch {
                                     loading = true
@@ -631,6 +639,7 @@ private fun StravaApp() {
             },
             confirmButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         showLogoutDialog = false
 
@@ -655,6 +664,7 @@ private fun StravaApp() {
             },
             dismissButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = { showLogoutDialog = false }
                 ) {
                     Text("Zůstat")
@@ -837,6 +847,7 @@ private fun LoginScreen(
                     },
                     trailingIcon = {
                         TextButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = {
                                 onPasswordVisible(!passwordVisible)
                             }
@@ -887,12 +898,12 @@ private fun LoginScreen(
                 FadingVisibility(value = error) { ErrorCard(it) }
 
                 Button(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = onLogin,
                     enabled = !loading,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(18.dp)
+                        .height(54.dp)
                 ) {
                     Crossfade(targetState = loading, label = "loginButton") { isLoading ->
                         if (isLoading) {
@@ -1019,6 +1030,7 @@ private fun MenuScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = {
                             scope.launch { listState.animateScrollToItem(0) }
                         },
@@ -1031,6 +1043,7 @@ private fun MenuScreen(
                     }
 
                     Button(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = {
                             if (hasNextWeek) {
                                 scope.launch { listState.animateScrollToItem(nextWeekItemIndex) }
@@ -1350,6 +1363,7 @@ private fun DayCard(
                             orderedMeal == null || orderedMeal.canCancel
                         }
                 IconButton(
+                    shapes = IconButtonDefaults.shapes(),
                     onClick = {
                         groups.forEach { (type, meals) ->
                             val orderedMeal = meals.firstOrNull { it.ordered }
@@ -1405,7 +1419,7 @@ private fun DayCard(
                         )
                     }
 
-                    IconButton(onClick = { imageQuery = "Polévka ${soup.name}" }) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { imageQuery = "Polévka ${soup.name}" }) {
                         Icon(
                             Icons.Default.Image,
                             contentDescription = "Zobrazit obrázky polévky ${soup.name}"
@@ -1484,6 +1498,7 @@ private fun DayCard(
                         }
 
                         IconButton(
+                            shapes = IconButtonDefaults.shapes(),
                             onClick = { imageQuery = meal.name }
                         ) {
                             Icon(
@@ -1566,6 +1581,7 @@ private fun DayCard(
             },
             confirmButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         imageQuery = null
                     }
@@ -1602,7 +1618,7 @@ private fun ErrorCard(
             if (onRetry != null) {
                 Spacer(Modifier.height(8.dp))
 
-                TextButton(onClick = onRetry) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = onRetry) {
                     Text("Zkusit znovu")
                 }
             }
