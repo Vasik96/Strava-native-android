@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -14,10 +13,12 @@ import com.vasik96.nonweb.stravacz.R
 import com.vasik96.nonweb.stravacz.data.CredentialStore
 import com.vasik96.nonweb.stravacz.data.LoginCredentials
 import com.vasik96.nonweb.stravacz.data.MenuDay
+import com.vasik96.nonweb.stravacz.data.OrderStateLock
 import com.vasik96.nonweb.stravacz.data.OrderStateStore
 import com.vasik96.nonweb.stravacz.data.confirmedExternalChanges
 import com.vasik96.nonweb.stravacz.data.orderSnapshot
 import com.vasik96.nonweb.stravacz.data.StravaRepository
+import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -47,23 +48,24 @@ class OrderCheckWorker(
             )
 
             val freshMenu = repository.fetchMenu()
-            val orderStateStore = OrderStateStore(context)
-            val previousState = orderStateStore.loadState()
-            val currentState = orderSnapshot(freshMenu)
+            OrderStateLock.mutex.withLock {
+                val orderStateStore = OrderStateStore(context)
+                val previousState = orderStateStore.loadState()
 
-            if (previousState.isNotEmpty()) {
-                val externalChanges = confirmedExternalChanges(previousState, freshMenu) { repository.fetchMenu() }
-                    .map { (key, currentMealId) -> formatChangeDesc(key, currentMealId) }
+                if (previousState.isNotEmpty()) {
+                    val externalChanges = confirmedExternalChanges(previousState, freshMenu) { repository.fetchMenu() }
+                        .map { (key, currentMeal) -> formatChangeDesc(key, currentMeal) }
 
-                if (externalChanges.isNotEmpty()) {
-                    sendNotification(
-                        title = "Změna v jídelníčku!",
-                        message = externalChanges.joinToString("\n")
-                    )
+                    if (externalChanges.isNotEmpty()) {
+                        sendNotification(
+                            title = "Změna v jídelníčku!",
+                            message = externalChanges.joinToString("\n")
+                        )
+                    }
                 }
-            }
 
-            orderStateStore.saveState(currentState)
+                orderStateStore.saveState(orderSnapshot(freshMenu))
+            }
             checkUpcomingDeadlines(freshMenu)
             return Result.success()
         } catch (_: Exception) {

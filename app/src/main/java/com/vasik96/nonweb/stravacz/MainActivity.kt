@@ -25,7 +25,9 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.vasik96.nonweb.stravacz.data.OrderStateLock
 import com.vasik96.nonweb.stravacz.data.OrderStateStore
+import kotlinx.coroutines.sync.withLock
 import com.vasik96.nonweb.stravacz.data.confirmedExternalChanges
 import com.vasik96.nonweb.stravacz.data.orderSnapshot
 import com.vasik96.nonweb.stravacz.worker.OrderCheckWorker
@@ -144,7 +146,6 @@ import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationCompat
-import androidx.work.OneTimeWorkRequestBuilder
 import kotlinx.coroutines.flow.collect
 import androidx.compose.material3.LinearWavyProgressIndicator
 
@@ -310,19 +311,21 @@ private fun StravaApp() {
                 selected = state
                 original = state
 
-                val previousState = orderStateStore.loadState()
-                if (previousState.isNotEmpty()) {
-                    val externalChanges = confirmedExternalChanges(previousState, result) { repository.fetchMenu() }
-                        .map { (key, currentMealId) -> formatChangeNotificationDesc(key, currentMealId) }
+                OrderStateLock.mutex.withLock {
+                    val previousState = orderStateStore.loadState()
+                    if (previousState.isNotEmpty()) {
+                        val externalChanges = confirmedExternalChanges(previousState, result) { repository.fetchMenu() }
+                            .map { (key, currentMeal) -> formatChangeNotificationDesc(key, currentMeal) }
 
-                    if (externalChanges.isNotEmpty()) {
-                        val notifText = externalChanges.joinToString("\n")
-                        message = "Změna v jídelníčku:\n$notifText"
-                        sendExternalNotification(context, "Změna v jídelníčku!", notifText)
+                        if (externalChanges.isNotEmpty()) {
+                            val notifText = externalChanges.joinToString("\n")
+                            message = "Změna v jídelníčku:\n$notifText"
+                            sendExternalNotification(context, "Změna v jídelníčku!", notifText)
+                        }
                     }
-                }
 
-                orderStateStore.saveState(orderSnapshot(result))
+                    orderStateStore.saveState(orderSnapshot(result))
+                }
 
                 balance = repository.balance
 
@@ -403,12 +406,6 @@ private fun StravaApp() {
             ExistingPeriodicWorkPolicy.KEEP,
             workRequest
         )
-
-        val immediateWorkRequest = OneTimeWorkRequestBuilder<OrderCheckWorker>()
-            .setConstraints(constraints)
-            .build()
-
-        WorkManager.getInstance(context.applicationContext).enqueue(immediateWorkRequest)
 
         val saved = credentialStore.load()
 
@@ -528,16 +525,19 @@ private fun StravaApp() {
                                     error = null
 
                                     try {
-                                        repository.saveOrders(
-                                            original,
-                                            selected,
-                                            days
-                                        )
+                                        // Locked so the worker can't report our own save as an external change.
+                                        val refreshed = OrderStateLock.mutex.withLock {
+                                            repository.saveOrders(
+                                                original,
+                                                selected,
+                                                days
+                                            )
+                                            repository.fetchMenu().also {
+                                                orderStateStore.saveState(orderSnapshot(it))
+                                            }
+                                        }
 
                                         message = "Změny uloženy"
-
-                                        val refreshed =
-                                            repository.fetchMenu()
 
                                         days = refreshed
 
@@ -546,7 +546,6 @@ private fun StravaApp() {
 
                                         selected = state
                                         original = state
-                                        orderStateStore.saveState(orderSnapshot(refreshed))
                                         balance = repository.balance
                                         userName = repository.userName
                                     } catch (e: Exception) {

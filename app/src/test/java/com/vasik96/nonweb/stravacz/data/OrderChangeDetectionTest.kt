@@ -62,7 +62,7 @@ class OrderChangeDetectionTest {
     fun realSwitchIsDetected() {
         val before = listOf(day(today, 1, 100))
         val after = listOf(day(today, 2, 700))
-        assertEquals(listOf("$today|Jídlo" to "oběd 2"), changes(before, after))
+        assertEquals(listOf("$today|Jídlo"), changes(before, after).map { it.first })
     }
 
     @Test
@@ -73,10 +73,37 @@ class OrderChangeDetectionTest {
     }
 
     @Test
-    fun realOrderOnPreviouslyEmptyDayIsDetected() {
-        val before = listOf(day(today, null, 100))
-        val after = listOf(day(today, 2, 100))
-        assertEquals(1, changes(before, after).size)
+    fun newOrderOnPreviouslyEmptyDayIsNotReported() {
+        // Screenshot 5. 12. (v1.0.2): the canteen auto-ordered next week on Saturday and every day
+        // was reported as "Zaznamenána změna oběda".
+        val before = (2..6L).map { day(today.plusDays(it), null, idBase = 100 + it.toInt() * 10) }
+        val after = (2..6L).map { day(today.plusDays(it), 1, idBase = 900 + it.toInt() * 10) }
+        assertTrue(changes(before, after).isEmpty())
+    }
+
+    @Test
+    fun renamedVariantLabelWithSameDishIsNotAChange() {
+        val before = listOf(day(today, 1, 100))
+        val after = listOf(day(today, 1, 100).let { d ->
+            d.copy(meals = d.meals.map { if (it.isSoup) it else it.copy(variant = "Menu " + it.variant.last()) })
+        })
+        assertTrue(changes(before, after).isEmpty())
+    }
+
+    @Test
+    fun switchIsDetectedWhenVariantLabelsAreAmbiguous() {
+        fun ambiguous(ordered: Int) = day(today, ordered, 100).let { d ->
+            d.copy(meals = d.meals.map { if (it.isSoup) it else it.copy(variant = "Oběd") })
+        }
+        assertEquals(1, changes(listOf(ambiguous(1)), listOf(ambiguous(2))).size)
+    }
+
+    @Test
+    fun formatFromPreviousVersionIsNotComparedAgainstNewOne() {
+        // Old v2 value ("oběd 1") vs new "oběd 1␟svíčková" still matches by variant -> no change.
+        val previous = mapOf("$today|Jídlo" to "oběd 1")
+        val after = listOf(day(today, 1, 100))
+        assertTrue(detectExternalChanges(previous, orderSnapshot(after), after, today).isEmpty())
     }
 
     @Test
