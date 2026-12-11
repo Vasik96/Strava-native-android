@@ -3,6 +3,8 @@ package com.vasik96.nonweb.stravacz.data
 import com.vasik96.nonweb.stravacz.api.StravaApi
 import com.vasik96.nonweb.stravacz.api.StravaApiException
 import com.vasik96.nonweb.stravacz.api.MealType
+import com.vasik96.nonweb.stravacz.api.ApiMenuDay
+import com.vasik96.nonweb.stravacz.api.StravaMeal
 
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -34,51 +36,51 @@ class StravaRepository(private val api: StravaApi = StravaApi()) {
         api.login(credentials.username, credentials.password, credentials.canteen)
     }
 
-    suspend fun fetchMenu(): List<MenuDay> = api.fetchMenu().map { day ->
+    /** [fresh] re-reads the saved state from the server (slower, ~2 s); see [StravaApi.fetchMenu]. */
+    suspend fun fetchMenu(fresh: Boolean = false): List<MenuDay> = api.fetchMenu(fresh).map(::toMenuDay)
+
+    /**
+     * Saves every changed selection in one transaction: old meals are cancelled and new ones ordered
+     * with a single `saveOrders`, then the saved state is read back from the server and checked.
+     * Returns that verified menu.
+     */
+    suspend fun saveOrders(original: Map<String, String?>, selected: Map<String, String?>): List<MenuDay> {
+        val changes = selected.keys.union(original.keys).filter { selected[it] != original[it] }
+        val cancel = changes.mapNotNull { original[it] }
+        val order = changes.mapNotNull { selected[it] }
+        // key = "date|typeKey"; each id must still be that day's meal of that type.
+        val expectedKey = changes.flatMap { key -> listOfNotNull(original[key], selected[key]).map { it to key } }.toMap()
+        val verified = api.applyChanges(cancel.map(String::toInt), order.map(String::toInt)) { meals ->
+            for ((id, key) in expectedKey) {
+                val meal = meals.getValue(id.toInt())
+                if ("${meal.date}|${typeKey(meal)}" != key) {
+                    throw StravaApiException("Jídelníček se mezitím změnil. Obnov ho a vyber jídlo znovu.")
+                }
+            }
+        }
+        return verified.map(::toMenuDay)
+    }
+
+    private fun typeKey(meal: StravaMeal) = when (meal.type) {
+        MealType.MAIN -> "Jídlo"
+        MealType.SOUP -> "Polévka"
+        MealType.UNKNOWN -> meal.typeLabel.ifBlank { "Jídlo" }
+    }
+
+    private fun toMenuDay(day: ApiMenuDay): MenuDay {
         val meals = day.meals.map { meal ->
             val soup = meal.type == MealType.SOUP || meal.typeLabel.contains("polév", true) || meal.typeLabel.contains("polev", true)
-            val typeKey = when (meal.type) {
-                MealType.MAIN -> "Jídlo"
-                MealType.SOUP -> "Polévka"
-                MealType.UNKNOWN -> meal.typeLabel.ifBlank { "Jídlo" }
-            }
             MealOption(
                 id = meal.id.toString(), name = meal.name,
                 variant = meal.variant.ifBlank { meal.typeLabel.ifBlank { "Jídlo" } },
-                typeKey = typeKey, price = meal.price,
+                typeKey = typeKey(meal), price = meal.price,
                 ordered = meal.ordered, canOrder = meal.canOrder, canCancel = meal.canCancel,
                 isSoup = soup,
                 restriction = if (meal.ordered) meal.cancelRestriction else meal.orderRestriction
             )
         }
-        MenuDay(day.date, day.meals.filterNot { it.type == MealType.SOUP }.mapNotNull { it.deadline }.minOrNull()
+        return MenuDay(day.date, day.meals.filterNot { it.type == MealType.SOUP }.mapNotNull { it.deadline }.minOrNull()
             ?: day.meals.mapNotNull { it.deadline }.minOrNull(), meals, day.noSchool)
-    }
-
-    /** Save the diff in the same order as the desktop client: cancel old selection, then order new one. */
-    suspend fun saveOrders(original: Map<String, String?>, selected: Map<String, String?>, menu: List<MenuDay>) {
-        val changes = selected.keys.union(original.keys).filter { selected[it] != original[it] }
-        for (key in changes) {
-            val oldId = original[key]
-            val newId = selected[key]
-            val dayKey = key.substringBefore('|')
-            val typeKey = key.substringAfter('|', "")
-            val currentDay = fetchMenu().firstOrNull { it.date.toString() == dayKey }
-                ?: throw StravaApiException("Den $dayKey už není v jídelníčku.")
-            val groupMeals = currentDay.meals.filter { !it.isSoup && it.typeKey == typeKey }
-            if (oldId != null) {
-                val old = groupMeals.firstOrNull { it.id == oldId }
-                    ?: throw StravaApiException("Původní jídlo už není v nabídce. Obnov jídelníček.")
-                if (old.ordered) api.cancelMeal(old.id.toInt())
-            }
-            if (newId != null) {
-                val freshDay = fetchMenu().firstOrNull { it.date.toString() == dayKey }
-                    ?: throw StravaApiException("Den $dayKey už není v jídelníčku.")
-                val fresh = freshDay.meals.firstOrNull { !it.isSoup && it.typeKey == typeKey && it.id == newId }
-                    ?: throw StravaApiException("Vybrané jídlo už není v nabídce. Obnov jídelníček.")
-                if (!fresh.ordered) api.orderMeal(fresh.id.toInt())
-            }
-        }
     }
 
     suspend fun logout() = api.logout()

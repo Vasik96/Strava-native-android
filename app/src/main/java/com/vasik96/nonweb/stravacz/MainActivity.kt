@@ -302,13 +302,14 @@ private fun StravaApp() {
         notificationManager.notify(1001, notification)
     }
 
-    fun refreshMenu() {
+    /** [fresh] is for the refresh button: after login the session already holds the saved state. */
+    fun refreshMenu(fresh: Boolean = false) {
         scope.launch {
             loading = true
             error = null
 
             try {
-                val result = repository.fetchMenu()
+                val result = repository.fetchMenu(fresh)
                 days = result
 
                 val state = selectionState(result)
@@ -318,7 +319,7 @@ private fun StravaApp() {
                 OrderStateLock.mutex.withLock {
                     val previousState = orderStateStore.loadState()
                     if (previousState.isNotEmpty()) {
-                        val externalChanges = confirmedExternalChanges(previousState, result) { repository.fetchMenu() }
+                        val externalChanges = confirmedExternalChanges(previousState, result) { repository.fetchMenu(fresh = true) }
                             .map { (key, currentMeal) -> formatChangeNotificationDesc(key, currentMeal) }
 
                         if (externalChanges.isNotEmpty()) {
@@ -486,7 +487,7 @@ private fun StravaApp() {
                     if (loggedIn) {
                         IconButton(
                             shapes = IconButtonDefaults.shapes(),
-                            onClick = { refreshMenu() },
+                            onClick = { refreshMenu(fresh = true) },
                             enabled = !loading
                         ) {
                             Icon(Icons.Default.Refresh, "Obnovit")
@@ -535,12 +536,7 @@ private fun StravaApp() {
                                     try {
                                         // Locked so the worker can't report our own save as an external change.
                                         val refreshed = OrderStateLock.mutex.withLock {
-                                            repository.saveOrders(
-                                                original,
-                                                selected,
-                                                days
-                                            )
-                                            repository.fetchMenu().also {
+                                            repository.saveOrders(original, selected).also {
                                                 orderStateStore.saveState(orderSnapshot(it))
                                             }
                                         }

@@ -40,9 +40,6 @@ class StravaApi(
             require(password.isNotBlank()) { "Zadej heslo." }
             require(canteen.isNotBlank()) { "Zadej číslo jídelny." }
 
-            // Match the Python client: establish the website session before calling the JSON API.
-            primeWebSession()
-
             val payload = JSONObject()
                 .put("cislo", canteen.trim())
                 .put("jmeno", username.trim())
@@ -76,7 +73,7 @@ class StravaApi(
             parsedUser
         }
 
-    suspend fun fetchMenu(): List<ApiMenuDay> = withContext(Dispatchers.IO) {
+    private suspend fun readMenu(): List<ApiMenuDay> = withContext(Dispatchers.IO) {
         ensureLoggedIn()
         val payload = authenticatedPayload()
             .put("s5url", requireNotNull(s5url))
@@ -87,49 +84,61 @@ class StravaApi(
         parseMenu(response)
     }
 
-    /** Orders a meal and commits it as one transaction, then verifies the saved state. */
-    suspend fun orderMeal(mealId: Int): OrderResult = setMealsOrdered(listOf(mealId), ordered = true)
+    /**
+     * Reads the menu. Each session keeps its own server-side copy of the order tables, so without
+     * [fresh] a read only sees what this session last loaded (at login or the last reset) plus its
+     * own staged changes. With [fresh] the session is reset first, so the read shows what is
+     * actually saved on the server right now, including changes made on the web or by the canteen.
+     */
+    suspend fun fetchMenu(fresh: Boolean = false): List<ApiMenuDay> {
+        if (fresh) resetSession()
+        return readMenu()
+    }
 
-    suspend fun orderMeals(mealIds: List<Int>): OrderResult = setMealsOrdered(mealIds, ordered = true)
-
-    suspend fun cancelMeal(mealId: Int): OrderResult = setMealsOrdered(listOf(mealId), ordered = false)
-
-    suspend fun cancelMeals(mealIds: List<Int>): OrderResult = setMealsOrdered(mealIds, ordered = false)
-
-    private suspend fun setMealsOrdered(ids: List<Int>, ordered: Boolean): OrderResult = withContext(Dispatchers.IO) {
+    /**
+     * Cancels [cancelIds] and orders [orderIds] as one transaction (one `saveOrders`), then proves the
+     * result: the session is reset, which drops anything unsaved, and the menu is read back. A plain
+     * read in the same session would also show staged-but-unsaved changes, so it proves nothing.
+     * [check] can reject the request against the current menu before anything is sent.
+     * Returns the verified menu.
+     */
+    suspend fun applyChanges(
+        cancelIds: List<Int>,
+        orderIds: List<Int>,
+        check: (Map<Int, StravaMeal>) -> Unit = {},
+    ): List<ApiMenuDay> = withContext(Dispatchers.IO) {
         ensureLoggedIn()
-        val distinctIds = ids.distinct()
-        if (distinctIds.isEmpty()) return@withContext OrderResult(emptyList(), emptyList())
+        val wanted = cancelIds.distinct().associateWith { false } + orderIds.distinct().associateWith { true }
+        if (cancelIds.any { it in orderIds }) throw StravaApiException("Stejné jídlo nelze zároveň objednat i odhlásit.")
 
-        // Always resolve IDs against a freshly fetched menu: `veta` is not permanent.
-        val currentMenu = fetchMenu()
+        val currentMenu = readMenu()
+        if (wanted.isEmpty()) return@withContext currentMenu
         val allMeals = currentMenu.flatMap { it.meals }.associateBy { it.id }
-        val missing = distinctIds.filterNot { allMeals.containsKey(it) }
+        val missing = wanted.keys.filterNot { allMeals.containsKey(it) }
         if (missing.isNotEmpty()) throw StravaApiException("Jídlo už není v aktuálním jídelníčku: ${missing.joinToString()}. Obnov jídelníček.")
+        check(allMeals)
 
-        val targetMeals = distinctIds.map { allMeals.getValue(it) }
-        val unchanged = targetMeals.filter { it.ordered == ordered }.map { it.id }
-        val toChange = targetMeals.filter { it.ordered != ordered }
-        if (toChange.isEmpty()) return@withContext OrderResult(emptyList(), unchanged)
+        // Cancel before ordering, so a swap never needs the money for both meals at once.
+        val toChange = wanted.entries
+            .filter { (id, ordered) -> allMeals.getValue(id).ordered != ordered }
+            .sortedBy { it.value }
+            .map { (id, ordered) -> allMeals.getValue(id) to ordered }
+        if (toChange.isEmpty()) return@withContext currentMenu
 
         // Fail before sending anything if the current menu says the action is not allowed.
-        val blocked = toChange.firstOrNull { meal ->
-            if (ordered) !meal.canOrder else !meal.canCancel
-        }
-        if (blocked != null) {
-            val reason = if (ordered) blocked.orderRestriction else blocked.cancelRestriction
-            throw StravaApiException("Nelze ${if (ordered) "objednat" else "odhlásit"} '${blocked.name}': ${reason.ifBlank { "jídelna změnu nepovoluje" }}")
+        toChange.firstOrNull { (meal, ordered) -> if (ordered) !meal.canOrder else !meal.canCancel }?.let { (meal, ordered) ->
+            val reason = if (ordered) meal.orderRestriction else meal.cancelRestriction
+            throw StravaApiException("Nelze ${if (ordered) "objednat" else "odhlásit"} '${meal.name}': ${reason.ifBlank { "jídelna změnu nepovoluje" }}")
         }
 
         try {
-            for (meal in toChange) {
+            for ((meal, ordered) in toChange) {
                 val stagePayload = authenticatedPayload()
                     .put("url", requireNotNull(s5url))
                     .put("veta", meal.id.toString())
                     .put("pocet", if (ordered) "1" else "0")
                 val stageResponse = post("/api/pridejJidloS5", stagePayload)
                 checkApiError(stageResponse)
-                stageResponse.optString("konto").toMoneyOrNull()?.let { user = user?.copy(balance = it) }
             }
 
             val savePayload = authenticatedPayload()
@@ -138,21 +147,28 @@ class StravaApi(
             val saveResponse = post("/api/saveOrders", savePayload)
             checkApiError(saveResponse)
             saveResponse.optString("konto").toMoneyOrNull()?.let { user = user?.copy(balance = it) }
-
-            val verified = fetchMenu().flatMap { it.meals }.associateBy { it.id }
-            val notSaved = toChange.filter { verified[it.id]?.ordered != ordered }
-            if (notSaved.isNotEmpty()) {
-                throw StravaApiException("Server změnu nepotvrdil pro: ${notSaved.joinToString { it.name }}.")
-            }
-            OrderResult(toChange.map { it.id }, unchanged)
         } catch (e: Exception) {
-            // Discard provisional changes on failure, as the Python library does.
-            runCatching { reloadAndDiscardStagedChanges() }
+            // Discard provisional changes so they can't be saved later by accident.
+            runCatching { resetSession() }
             throw if (e is StravaApiException) e else StravaApiException(message = "Objednávku se nepodařilo dokončit: ${e.message ?: "neznámá chyba"}", cause = e)
+        }
+
+        try {
+            val verifiedMenu = fetchMenu(fresh = true)
+            val verified = verifiedMenu.flatMap { it.meals }.associateBy { it.id }
+            val notSaved = toChange.filter { (meal, ordered) -> verified[meal.id]?.ordered != ordered }
+            if (notSaved.isNotEmpty()) {
+                throw StravaApiException("Server změnu nepotvrdil pro: ${notSaved.joinToString { it.first.name }}. Obnov jídelníček.")
+            }
+            verifiedMenu
+        } catch (e: Exception) {
+            if (e is StravaApiException) throw e
+            throw StravaApiException("Server změny přijal, ale nepodařilo se ověřit, že jsou uložené: ${e.message ?: "neznámá chyba"}. Obnov jídelníček.", cause = e)
         }
     }
 
-    private suspend fun reloadAndDiscardStagedChanges() {
+    /** Drops staged changes and reloads this session's tables from the server (`nactiVlastnostiPA`). */
+    private suspend fun resetSession() {
         val payload = authenticatedPayload()
             .put("url", requireNotNull(s5url))
             .put("getText", true)
@@ -189,26 +205,6 @@ class StravaApi(
     private fun ensureLoggedIn() {
         if (!isLoggedIn || canteenNumber.isNullOrBlank()) {
             throw StravaApiException("Nejsi přihlášený. Nejdřív se přihlas.")
-        }
-    }
-
-    private suspend fun primeWebSession() = withContext(Dispatchers.IO) {
-        val connection = (URL(baseUrl.trimEnd('/') + "/en/prihlasit-se?jidelna").openConnection() as HttpURLConnection)
-        try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = timeoutMs
-            connection.readTimeout = timeoutMs
-            connection.instanceFollowRedirects = true
-            setBrowserHeaders(connection, isPost = false)
-            val status = connection.responseCode
-            // Drain the response so the connection can close cleanly; the page body isn't needed.
-            val stream = if (status >= 400) connection.errorStream else connection.inputStream
-            stream?.use { it.copyTo(java.io.OutputStream.nullOutputStream()) }
-            captureCookies(connection)
-        } catch (_: Exception) {
-            // Same behavior as Python client: priming is best-effort; login gives the real error.
-        } finally {
-            connection.disconnect()
         }
     }
 
@@ -252,6 +248,8 @@ class StravaApi(
                     }
                 }
             }
+            // No disconnect() on success: the body is read to the end and closed, so the socket goes
+            // back to the pool and the next request skips the TCP + TLS handshake.
             try {
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 // HttpURLConnection does not persist cookies between independent requests.
@@ -279,9 +277,11 @@ class StravaApi(
                 parsed.put("_httpStatus", status)
                 parsed
             } catch (e: SocketTimeoutException) {
-                throw StravaApiException("Strava.cz neodpověděla v limitu ${timeoutMs / 1000} s při požadavku $path. Zkontroluj připojení a zkus to znovu.", null, e)
-            } finally {
                 connection.disconnect()
+                throw StravaApiException("Strava.cz neodpověděla v limitu ${timeoutMs / 1000} s při požadavku $path. Zkontroluj připojení a zkus to znovu.", null, e)
+            } catch (e: Exception) {
+                connection.disconnect()
+                throw e
             }
         }
 

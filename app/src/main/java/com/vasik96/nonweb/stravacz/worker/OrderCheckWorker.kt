@@ -53,7 +53,7 @@ class OrderCheckWorker(
                 val previousState = orderStateStore.loadState()
 
                 if (previousState.isNotEmpty()) {
-                    val externalChanges = confirmedExternalChanges(previousState, freshMenu) { repository.fetchMenu() }
+                    val externalChanges = confirmedExternalChanges(previousState, freshMenu) { repository.fetchMenu(fresh = true) }
                         .map { (key, currentMeal) -> formatChangeDesc(key, currentMeal) }
 
                     if (externalChanges.isNotEmpty()) {
