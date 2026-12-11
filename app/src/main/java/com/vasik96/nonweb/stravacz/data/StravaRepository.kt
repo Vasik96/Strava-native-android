@@ -6,7 +6,20 @@ import com.vasik96.nonweb.stravacz.api.MealType
 import com.vasik96.nonweb.stravacz.api.ApiMenuDay
 import com.vasik96.nonweb.stravacz.api.StravaMeal
 
+import android.content.Context
+import com.vasik96.nonweb.stravacz.R
+import com.vasik96.nonweb.stravacz.api.AccountInfo
+import com.vasik96.nonweb.stravacz.api.CanteenInfo
+import com.vasik96.nonweb.stravacz.api.CanteenMessage
+import com.vasik96.nonweb.stravacz.api.IssuedMeal
+import com.vasik96.nonweb.stravacz.api.Statement
+import com.vasik96.nonweb.stravacz.api.fetchAccount
+import com.vasik96.nonweb.stravacz.api.fetchCanteen
+import com.vasik96.nonweb.stravacz.api.fetchIssued
+import com.vasik96.nonweb.stravacz.api.fetchMessages
+import com.vasik96.nonweb.stravacz.api.fetchStatement
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.LocalDateTime
 
 /** UI-friendly models; API models stay in StravaApi.kt. */
@@ -25,9 +38,23 @@ data class MealOption(
 )
 data class MenuDay(val date: LocalDate, val deadline: LocalDateTime?, val meals: List<MealOption>, val noSchool: Boolean = false)
 
-class StravaRepository(private val api: StravaApi = StravaApi()) {
+class StravaRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val api = StravaApi(
+        texts = { id, args -> appContext.getString(id, *args) },
+        // The server's own messages (e.g. wrong password) in the app's language.
+        languageOf = {
+            when (appContext.resources.configuration.locales[0].language) {
+                "cs" -> "CZ"
+                "sk" -> "SK"
+                else -> "EN"
+            }
+        },
+    )
+
     val isLoggedIn: Boolean get() = api.isLoggedIn
     val balance: Double? get() = api.user?.balance
+    val currency: String get() = api.user?.currency ?: "Kč"
     val userName: String?
         get() = api.user?.fullName?.takeIf { it.isNotBlank() }
             ?: api.user?.username?.takeIf { it.isNotBlank() }
@@ -54,7 +81,7 @@ class StravaRepository(private val api: StravaApi = StravaApi()) {
             for ((id, key) in expectedKey) {
                 val meal = meals.getValue(id.toInt())
                 if ("${meal.date}|${typeKey(meal)}" != key) {
-                    throw StravaApiException("Jídelníček se mezitím změnil. Obnov ho a vyber jídlo znovu.")
+                    throw StravaApiException(appContext.getString(R.string.err_menu_changed))
                 }
             }
         }
@@ -69,7 +96,7 @@ class StravaRepository(private val api: StravaApi = StravaApi()) {
 
     private fun toMenuDay(day: ApiMenuDay): MenuDay {
         val meals = day.meals.map { meal ->
-            val soup = meal.type == MealType.SOUP || meal.typeLabel.contains("polév", true) || meal.typeLabel.contains("polev", true)
+            val soup = meal.type == MealType.SOUP || meal.typeLabel.contains("polév", true) || meal.typeLabel.contains("polev", true) || meal.typeLabel.contains("poliev", true)
             MealOption(
                 id = meal.id.toString(), name = meal.name,
                 variant = meal.variant.ifBlank { meal.typeLabel.ifBlank { "Jídlo" } },
@@ -82,6 +109,12 @@ class StravaRepository(private val api: StravaApi = StravaApi()) {
         return MenuDay(day.date, day.meals.filterNot { it.type == MealType.SOUP }.mapNotNull { it.deadline }.minOrNull()
             ?: day.meals.mapNotNull { it.deadline }.minOrNull(), meals, day.noSchool)
     }
+
+    suspend fun fetchIssued(): List<IssuedMeal> = api.fetchIssued()
+    suspend fun fetchCanteen(): CanteenInfo = api.fetchCanteen()
+    suspend fun fetchAccount(): AccountInfo = api.fetchAccount()
+    suspend fun fetchStatement(month: YearMonth): Statement = api.fetchStatement(month)
+    suspend fun fetchMessages(): List<CanteenMessage> = api.fetchMessages()
 
     suspend fun logout() = api.logout()
 }

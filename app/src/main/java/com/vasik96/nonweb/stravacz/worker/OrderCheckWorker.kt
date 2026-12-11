@@ -30,13 +30,15 @@ class OrderCheckWorker(
     workerParams: WorkerParameters
 ) : CoroutineWorker(context, workerParams) {
 
-    private val csLocale = Locale.forLanguageTag("cs-CZ")
+    private val locale: Locale get() = context.resources.configuration.locales[0]
+
+    private fun pattern(id: Int) = DateTimeFormatter.ofPattern(context.getString(id), locale)
 
     override suspend fun doWork(): Result {
         val credentialStore = CredentialStore(context)
         val savedCredentials = credentialStore.load() ?: return Result.success()
 
-        val repository = StravaRepository()
+        val repository = StravaRepository(context)
         try {
             repository.login(
                 LoginCredentials(
@@ -58,7 +60,7 @@ class OrderCheckWorker(
 
                     if (externalChanges.isNotEmpty()) {
                         sendNotification(
-                            title = "Změna v jídelníčku!",
+                            title = context.getString(R.string.menu_changed_title),
                             message = externalChanges.joinToString("\n")
                         )
                     }
@@ -97,18 +99,17 @@ class OrderCheckWorker(
         if (dueDays.isNotEmpty()) {
             val lines = dueDays.map { day ->
                 val dayText = day.date
-                    .format(DateTimeFormatter.ofPattern("EEEE d. M.", csLocale))
-                    .replaceFirstChar { it.uppercase(csLocale) }
-                val deadlineText = day.deadline!!
-                    .format(DateTimeFormatter.ofPattern("EEEE HH:mm", csLocale))
-                "$dayText – objednávka se uzavírá $deadlineText"
+                    .format(pattern(R.string.format_day_notification))
+                    .replaceFirstChar { it.uppercase(locale) }
+                val deadlineText = day.deadline!!.format(pattern(R.string.format_weekday_time))
+                context.getString(R.string.deadline_line, dayText, deadlineText)
             }
             sendNotification(
-                title = "Nemáš objednaný oběd!",
+                title = context.getString(R.string.no_lunch_title),
                 message = lines.joinToString("\n"),
                 channelId = "strava_deadline_reminders",
-                channelName = "Připomínky uzávěrky objednávek",
-                channelDescription = "Upozornění den před uzávěrkou, pokud oběd není objednaný.",
+                channelName = context.getString(R.string.channel_deadlines),
+                channelDescription = context.getString(R.string.channel_deadlines_desc),
                 notificationId = 1002
             )
         }
@@ -125,16 +126,16 @@ class OrderCheckWorker(
         val dateStr = key.substringBefore('|')
         val formattedDate = try {
             LocalDate.parse(dateStr)
-                .format(DateTimeFormatter.ofPattern("EEEE d. M.", csLocale))
-                .replaceFirstChar { it.uppercase(csLocale) }
+                .format(pattern(R.string.format_day_notification))
+                .replaceFirstChar { it.uppercase(locale) }
         } catch (_: Exception) {
             dateStr
         }
 
         return if (currentMealId == null) {
-            "Zaznamenáno odhlášení oběda na $formattedDate (mimo aplikaci)"
+            context.getString(R.string.external_cancel, formattedDate)
         } else {
-            "Zaznamenána změna oběda na $formattedDate (mimo aplikaci)"
+            context.getString(R.string.external_change, formattedDate)
         }
     }
 
@@ -142,8 +143,8 @@ class OrderCheckWorker(
         title: String,
         message: String,
         channelId: String = "strava_order_changes",
-        channelName: String = "Změny objednávek Strava.cz",
-        channelDescription: String = "Upozornění při změně obědu jídelnou nebo z jiného zařízení.",
+        channelName: String = context.getString(R.string.channel_changes),
+        channelDescription: String = context.getString(R.string.channel_changes_desc),
         notificationId: Int = 1001
     ) {
         val notificationManager =

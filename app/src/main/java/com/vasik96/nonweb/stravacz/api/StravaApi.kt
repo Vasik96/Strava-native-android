@@ -2,6 +2,10 @@ package com.vasik96.nonweb.stravacz.api
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import androidx.annotation.StringRes
+import com.vasik96.nonweb.stravacz.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -19,15 +23,26 @@ import java.util.Locale
  * API behavior is undocumented and may change; do not log credentials, SID, or raw responses.
  */
 class StravaApi(
+    private val texts: Texts,
     private val baseUrl: String = "https://app.strava.cz",
-    private val language: String = "EN",
+    /** Language of the server's own messages: "CZ", "SK" or "EN". Read per request, so it follows the app language. */
+    private val languageOf: () -> String = { "EN" },
     private val timeoutMs: Int = 30_000,
 ) {
+    /** Serializes requests that touch the session's staged order state. */
+    internal val sessionLock = Mutex()
+
+    private val language: String get() = languageOf()
+
     // Strava.cz may set a session cookie during login; keep it for subsequent API calls.
     private val sessionCookies = linkedMapOf<String, String>()
-    private var canteenNumber: String? = null
+    internal var canteenNumber: String? = null
+        private set
     private var sid: String? = null
-    private var s5url: String? = null
+    internal var s5url: String? = null
+        private set
+    /** Login id (`nactiVlastnostiPA.id`), needed by the messages endpoints. */
+    internal var userId: String? = null
 
     var user: StravaUser? = null
         private set
@@ -36,9 +51,9 @@ class StravaApi(
 
     suspend fun login(username: String, password: String, canteen: String): StravaUser =
         withContext(Dispatchers.IO) {
-            require(username.isNotBlank()) { "Zadej uživatelské jméno." }
-            require(password.isNotBlank()) { "Zadej heslo." }
-            require(canteen.isNotBlank()) { "Zadej číslo jídelny." }
+            if (username.isBlank()) throw StravaApiException(texts.get(R.string.err_enter_username))
+            if (password.isBlank()) throw StravaApiException(texts.get(R.string.err_enter_password))
+            if (canteen.isBlank()) throw StravaApiException(texts.get(R.string.err_enter_canteen))
 
             val payload = JSONObject()
                 .put("cislo", canteen.trim())
@@ -52,9 +67,9 @@ class StravaApi(
             checkApiError(response)
 
             val newSid = response.optString("sid").takeIf { it.isNotBlank() }
-                ?: throw StravaApiException("Přihlášení nevrátilo platnou session (SID).")
+                ?: throw StravaApiException(texts.get(R.string.err_no_sid))
             val newS5Url = response.optString("s5url").takeIf { it.isNotBlank() }
-                ?: throw StravaApiException("Přihlášení nevrátilo adresu služby jídelny (s5url).")
+                ?: throw StravaApiException(texts.get(R.string.err_no_s5url))
             val account = response.optJSONObject("uzivatel") ?: JSONObject()
 
             canteenNumber = canteen.trim()
@@ -106,16 +121,16 @@ class StravaApi(
         cancelIds: List<Int>,
         orderIds: List<Int>,
         check: (Map<Int, StravaMeal>) -> Unit = {},
-    ): List<ApiMenuDay> = withContext(Dispatchers.IO) {
+    ): List<ApiMenuDay> = withContext(Dispatchers.IO) { sessionLock.withLock {
         ensureLoggedIn()
         val wanted = cancelIds.distinct().associateWith { false } + orderIds.distinct().associateWith { true }
-        if (cancelIds.any { it in orderIds }) throw StravaApiException("Stejné jídlo nelze zároveň objednat i odhlásit.")
+        if (cancelIds.any { it in orderIds }) throw StravaApiException(texts.get(R.string.err_same_meal))
 
         val currentMenu = readMenu()
-        if (wanted.isEmpty()) return@withContext currentMenu
+        if (wanted.isEmpty()) return@withLock currentMenu
         val allMeals = currentMenu.flatMap { it.meals }.associateBy { it.id }
         val missing = wanted.keys.filterNot { allMeals.containsKey(it) }
-        if (missing.isNotEmpty()) throw StravaApiException("Jídlo už není v aktuálním jídelníčku: ${missing.joinToString()}. Obnov jídelníček.")
+        if (missing.isNotEmpty()) throw StravaApiException(texts.get(R.string.err_meal_gone, missing.joinToString()))
         check(allMeals)
 
         // Cancel before ordering, so a swap never needs the money for both meals at once.
@@ -123,12 +138,13 @@ class StravaApi(
             .filter { (id, ordered) -> allMeals.getValue(id).ordered != ordered }
             .sortedBy { it.value }
             .map { (id, ordered) -> allMeals.getValue(id) to ordered }
-        if (toChange.isEmpty()) return@withContext currentMenu
+        if (toChange.isEmpty()) return@withLock currentMenu
 
         // Fail before sending anything if the current menu says the action is not allowed.
         toChange.firstOrNull { (meal, ordered) -> if (ordered) !meal.canOrder else !meal.canCancel }?.let { (meal, ordered) ->
             val reason = if (ordered) meal.orderRestriction else meal.cancelRestriction
-            throw StravaApiException("Nelze ${if (ordered) "objednat" else "odhlásit"} '${meal.name}': ${reason.ifBlank { "jídelna změnu nepovoluje" }}")
+            val why = reason.ifBlank { texts.get(R.string.err_canteen_disallows) }
+            throw StravaApiException(texts.get(if (ordered) R.string.err_cannot_order else R.string.err_cannot_cancel, meal.name, why))
         }
 
         try {
@@ -150,7 +166,7 @@ class StravaApi(
         } catch (e: Exception) {
             // Discard provisional changes so they can't be saved later by accident.
             runCatching { resetSession() }
-            throw if (e is StravaApiException) e else StravaApiException(message = "Objednávku se nepodařilo dokončit: ${e.message ?: "neznámá chyba"}", cause = e)
+            throw if (e is StravaApiException) e else StravaApiException(message = texts.get(R.string.err_order_failed, e.message ?: texts.get(R.string.err_unknown)), cause = e)
         }
 
         try {
@@ -158,14 +174,14 @@ class StravaApi(
             val verified = verifiedMenu.flatMap { it.meals }.associateBy { it.id }
             val notSaved = toChange.filter { (meal, ordered) -> verified[meal.id]?.ordered != ordered }
             if (notSaved.isNotEmpty()) {
-                throw StravaApiException("Server změnu nepotvrdil pro: ${notSaved.joinToString { it.first.name }}. Obnov jídelníček.")
+                throw StravaApiException(texts.get(R.string.err_not_confirmed, notSaved.joinToString { it.first.name }))
             }
             verifiedMenu
         } catch (e: Exception) {
             if (e is StravaApiException) throw e
-            throw StravaApiException("Server změny přijal, ale nepodařilo se ověřit, že jsou uložené: ${e.message ?: "neznámá chyba"}. Obnov jídelníček.", cause = e)
+            throw StravaApiException(texts.get(R.string.err_not_verified, e.message ?: texts.get(R.string.err_unknown)), cause = e)
         }
-    }
+    } }
 
     /** Drops staged changes and reloads this session's tables from the server (`nactiVlastnostiPA`). */
     private suspend fun resetSession() {
@@ -189,11 +205,12 @@ class StravaApi(
         sid = null
         s5url = null
         canteenNumber = null
+        userId = null
         synchronized(sessionCookies) { sessionCookies.clear() }
         user = null
     }
 
-    private fun authenticatedPayload(): JSONObject {
+    internal fun authenticatedPayload(): JSONObject {
         ensureLoggedIn()
         return JSONObject()
             .put("cislo", requireNotNull(canteenNumber))
@@ -204,7 +221,7 @@ class StravaApi(
 
     private fun ensureLoggedIn() {
         if (!isLoggedIn || canteenNumber.isNullOrBlank()) {
-            throw StravaApiException("Nejsi přihlášený. Nejdřív se přihlas.")
+            throw StravaApiException(texts.get(R.string.err_not_logged_in))
         }
     }
 
@@ -233,7 +250,7 @@ class StravaApi(
         }
     }
 
-    private suspend fun post(path: String, body: JSONObject, allowUnauthenticated: Boolean = false): JSONObject =
+    internal suspend fun post(path: String, body: JSONObject, allowUnauthenticated: Boolean = false): JSONObject =
         withContext(Dispatchers.IO) {
             if (!allowUnauthenticated) ensureLoggedIn()
             val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
@@ -258,7 +275,7 @@ class StravaApi(
                 val stream = if (status >= 400) connection.errorStream else connection.inputStream
                 val text = stream?.use { input -> BufferedReader(InputStreamReader(input, Charsets.UTF_8)).readText() }.orEmpty()
                 if (text.isBlank()) {
-                    if (status !in 200..299) throw StravaApiException("Strava.cz vrátila HTTP $status.")
+                    if (status !in 200..299) throw StravaApiException(texts.get(R.string.err_http, status))
                     // Some endpoints may return a bare JSON literal (e.g. logout).
                     return@withContext JSONObject().put("_httpStatus", status)
                 }
@@ -266,34 +283,34 @@ class StravaApi(
                     when (text.trim()) {
                         "true" -> JSONObject().put("_bareJson", true)
                         "false" -> JSONObject().put("_bareJson", false)
-                        else -> JSONObject(text)
+                        else -> if (text.trimStart().startsWith("[")) JSONObject().put(ARRAY_KEY, JSONArray(text)) else JSONObject(text)
                     }
                 } catch (e: Exception) {
-                    throw StravaApiException("Neplatná JSON odpověď z $path (HTTP $status).", null, e)
+                    throw StravaApiException(texts.get(R.string.err_invalid_json, path, status), null, e)
                 }
                 if (status !in 200..299 && !parsed.has("state")) {
-                    throw StravaApiException("Strava.cz vrátila HTTP $status.")
+                    throw StravaApiException(texts.get(R.string.err_http, status))
                 }
                 parsed.put("_httpStatus", status)
                 parsed
             } catch (e: SocketTimeoutException) {
                 connection.disconnect()
-                throw StravaApiException("Strava.cz neodpověděla v limitu ${timeoutMs / 1000} s při požadavku $path. Zkontroluj připojení a zkus to znovu.", null, e)
+                throw StravaApiException(texts.get(R.string.err_timeout, timeoutMs / 1000, path), null, e)
             } catch (e: Exception) {
                 connection.disconnect()
                 throw e
             }
         }
 
-    private fun checkApiError(json: JSONObject) {
+    internal fun checkApiError(json: JSONObject) {
         val state = json.optString("state")
         if (state.equals("error", ignoreCase = true)) {
             val code = json.optInt("number", -1)
-            val message = json.optString("message").ifBlank { "Strava.cz požadavek odmítla." }
+            val message = json.optString("message").ifBlank { texts.get(R.string.err_rejected) }
             throw StravaApiException(message, code)
         }
         val status = json.optInt("_httpStatus", 200)
-        if (status !in 200..299) throw StravaApiException("Strava.cz vrátila HTTP $status.")
+        if (status !in 200..299) throw StravaApiException(texts.get(R.string.err_http, status))
     }
 
     private fun parseMenu(root: JSONObject): List<ApiMenuDay> {
@@ -316,7 +333,7 @@ class StravaApi(
             ApiMenuDay(
                 date = LocalDate.parse(dateString),
                 meals = meals,
-                noSchool = dayCode == "VP" || meals.any { it.name.equals("Nevaří se", true) || it.name.equals("Státní svátek", true) },
+                noSchool = isDayOff(dayCode, meals.filter { it.type != MealType.SOUP }.map { it.name }),
                 autoOrdered = dayCode != "T",
                 statusCode = dayCode,
             )
@@ -328,7 +345,7 @@ class StravaApi(
         val name = row.optString("nazev").ifBlank { row.optString("druh_popis") }
         if (name.isBlank()) return null
         // Ignore unpublished slots where the canteen has not published a meal name yet.
-        if (name == row.optString("druh_popis") && name.matches(Regex("(?i)(oběd|obed|jídlo|jidlo)\\s*\\d+"))) return null
+        if (name == row.optString("druh_popis") && name.matches(Regex("(?i)(oběd|obed|jídlo|jidlo|jedlo)\\s*\\d+"))) return null
         val restrictions = row.optJSONObject("omezeniObj") ?: JSONObject()
         val orderRestriction = restrictions.optString("obj")
         val cancelRestriction = restrictions.optString("zm")
@@ -366,13 +383,13 @@ class StravaApi(
 
     private fun restrictionText(code: String): String = when (code) {
         "" -> ""
-        "C" -> "Uzávěrka objednávek již proběhla."
-        "I" -> "Toto jídlo nelze objednat samostatně."
-        "V" -> "V tento den se nevaří."
-        else -> "Změna není povolena (kód $code)."
+        "C" -> texts.get(R.string.restriction_closed)
+        "I" -> texts.get(R.string.restriction_not_alone)
+        "V" -> texts.get(R.string.restriction_no_cooking)
+        else -> texts.get(R.string.restriction_other, code)
     }
 
-    private fun parseDate(value: String): LocalDate? {
+    internal fun parseDate(value: String): LocalDate? {
         val candidates = listOf("dd.MM.uuuu", "dd-MM.uuuu", "d.M.uuuu", "d-M-uuuu")
         for (pattern in candidates) try { return LocalDate.parse(value.trim(), DateTimeFormatter.ofPattern(pattern, Locale.ROOT)) } catch (_: DateTimeParseException) { }
         return null
@@ -387,7 +404,7 @@ class StravaApi(
     }
 }
 
-private fun String.toMoneyOrNull(): Double? = trim().replace(',', '.').toDoubleOrNull()
+internal fun String.toMoneyOrNull(): Double? = trim().replace(',', '.').toDoubleOrNull()
 
 data class StravaUser(
     val username: String,
@@ -438,3 +455,10 @@ class StravaApiException(
     val apiCode: Int? = null,
     cause: Throwable? = null,
 ) : Exception(message, cause)
+
+internal const val ARRAY_KEY = "_array"
+
+/** Resolves app texts; the API layer has no Context of its own. */
+fun interface Texts {
+    fun get(@StringRes id: Int, vararg args: Any): String
+}

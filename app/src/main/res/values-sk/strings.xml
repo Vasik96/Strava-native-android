@@ -1,0 +1,165 @@
+<resources>
+    <string name="app_name">Strava</string>
+
+    <!-- Navigácia -->
+    <string name="nav_menu">Jedálny lístok</string>
+    <string name="nav_issued">Vydané</string>
+    <string name="nav_info">Info</string>
+    <string name="nav_settings">Nastavenia</string>
+
+    <!-- Formáty dátumu (vzory java.time) -->
+    <string name="format_day_full">EEEE d. MMMM yyyy</string>
+    <string name="format_day_short">EEE d. M.</string>
+    <string name="format_day_notification">EEEE d. M.</string>
+    <string name="format_deadline">d. M. HH:mm</string>
+    <string name="format_weekday_time">EEEE HH:mm</string>
+    <string name="format_month">LLLL yyyy</string>
+    <string name="format_date">d. M. yyyy</string>
+    <string name="price">%1$s %2$s</string>
+
+    <!-- Horná lišta a jedálny lístok -->
+    <string name="subtitle_menu">Jedálny lístok a objednávky</string>
+    <string name="subtitle_login">Prihlásenie do jedálne</string>
+    <string name="refresh">Obnoviť</string>
+    <string name="discard">Zahodiť</string>
+    <string name="save_changes">Uložiť zmeny</string>
+    <string name="changes_saved">Zmeny uložené</string>
+    <string name="save_failed">Zmeny sa nepodarilo uložiť.</string>
+    <string name="menu_load_failed">Jedálny lístok sa nepodarilo načítať.</string>
+    <string name="login_failed">Prihlásenie zlyhalo.</string>
+    <string name="auto_login_failed">Automatické prihlásenie zlyhalo.</string>
+    <string name="welcome">Vitaj!</string>
+    <string name="menu_title">Jedálny lístok</string>
+    <string name="balance">Zostatok %1$s</string>
+    <string name="balance_unavailable">Zostatok nie je dostupný</string>
+    <string name="low_balance">Málo peňazí – dobi si kredit</string>
+    <string name="menu_empty">Jedálny lístok je prázdny.</string>
+    <string name="this_week">Tento týždeň</string>
+    <string name="next_week">Ďalší týždeň</string>
+    <string name="deadline_passed">Uzávierka uplynula · %1$s</string>
+    <string name="order_until">Objednávať do %1$s</string>
+    <string name="cancel_day">Zrušiť všetky objednávky tohto dňa</string>
+    <string name="meal_group_main">Jedlo</string>
+    <string name="meal_group_soup">Polievka</string>
+    <string name="soup_with_lunch">Polievka · súčasť objednaného obeda</string>
+    <string name="soup_no_lunch">Polievka · žiadny obed nie je objednaný</string>
+    <string name="show_soup_images">Zobraziť obrázky polievky %1$s</string>
+    <string name="show_meal_images">Zobraziť obrázky jedla %1$s</string>
+    <string name="cannot_change">nedá sa zmeniť</string>
+    <string name="images_title">Obrázky: %1$s</string>
+    <string name="close">Zavrieť</string>
+    <string name="retry">Skúsiť znova</string>
+    <string name="no_cooking">Jedáleň v tento deň nevarí</string>
+
+    <!-- Upozornenia na zmeny -->
+    <string name="menu_changed_message">Zmena v jedálnom lístku:\n%1$s</string>
+    <string name="menu_changed_title">Zmena v jedálnom lístku!</string>
+    <string name="external_cancel">Zaznamenané odhlásenie obeda na %1$s (mimo aplikácie)</string>
+    <string name="external_change">Zaznamenaná zmena obeda na %1$s (mimo aplikácie)</string>
+    <string name="channel_changes">Zmeny objednávok Strava.cz</string>
+    <string name="channel_changes_desc">Upozornenie pri zmene obeda jedálňou alebo z iného zariadenia.</string>
+    <string name="channel_deadlines">Pripomienky uzávierky objednávok</string>
+    <string name="channel_deadlines_desc">Upozornenie deň pred uzávierkou, ak obed nie je objednaný.</string>
+    <string name="no_lunch_title">Nemáš objednaný obed!</string>
+    <string name="deadline_line">%1$s – objednávka sa uzatvára %2$s</string>
+
+    <!-- Prihlásenie -->
+    <string name="slogan">Dobré jedlo\nzačína tu.</string>
+    <string name="login_subtitle">Prihláste sa do svojej školskej jedálne.</string>
+    <string name="username">Používateľské meno</string>
+    <string name="password">Heslo</string>
+    <string name="show">Zobraziť</string>
+    <string name="hide">Skryť</string>
+    <string name="canteen_number">Číslo jedálne</string>
+    <string name="remember_login">Zapamätať prihlásenie</string>
+    <string name="remember_login_body">Údaje sú v zariadení šifrované</string>
+    <string name="sign_in">Prihlásiť sa</string>
+
+    <!-- Vydané obedy -->
+    <string name="issued_title">Vydané obedy</string>
+    <string name="issued_at">Vydané o %1$s</string>
+    <string name="not_issued">Nevyzdvihnuté</string>
+    <string name="issued_by_name">Vydané na meno</string>
+    <string name="issued_count">%1$s×</string>
+    <string name="issued_empty_title">Zatiaľ žiadne vydané obedy</string>
+    <string name="issued_empty_body">Tu sa zobrazia obedy, ktoré si vyzdvihneš v jedálni.</string>
+    <string name="load_failed">Nepodarilo sa načítať</string>
+
+    <!-- Info -->
+    <string name="info_title">Info</string>
+    <string name="info_canteen">Jedáleň</string>
+    <string name="info_address">Adresa</string>
+    <string name="info_email">E-mail</string>
+    <string name="info_phone">Telefón</string>
+    <string name="info_web">Web</string>
+    <string name="info_bank_account">Bankový účet</string>
+    <string name="info_system_version">Strava verzia %1$s</string>
+    <string name="info_account">Účet a platby</string>
+    <string name="info_current_balance">Aktuálny zostatok</string>
+    <string name="info_after_orders">Po odpočítaní objednávok</string>
+    <string name="info_after_orders_body">Koľko zostane, keď sa strhnú všetky objednané obedy</string>
+    <string name="info_variable_symbol">Variabilný symbol</string>
+    <string name="info_user">Používateľ</string>
+    <string name="info_class">Trieda %1$s</string>
+    <string name="info_statement">Výpis za mesiac</string>
+    <string name="info_previous_month">Predchádzajúci mesiac</string>
+    <string name="info_next_month">Ďalší mesiac</string>
+    <string name="info_opening_balance">Počiatočný zostatok</string>
+    <string name="info_closing_balance">Konečný zostatok</string>
+    <string name="info_payments_total">Platby</string>
+    <string name="info_charges_total">Predpisy</string>
+    <string name="info_payments">Platby</string>
+    <string name="info_no_payments">V tomto mesiaci žiadne platby</string>
+    <string name="info_orders">Objednávky</string>
+    <string name="info_order_line">%1$s × %2$s</string>
+    <string name="info_messages">Správy</string>
+    <string name="info_no_messages">Žiadne správy</string>
+    <string name="info_no_messages_body">Tu sa zobrazia správy od jedálne.</string>
+
+    <!-- Nastavenia -->
+    <string name="settings_appearance">Vzhľad</string>
+    <string name="settings_theme">Motív</string>
+    <string name="theme_system">Podľa systému</string>
+    <string name="theme_light">Svetlý</string>
+    <string name="theme_dark">Tmavý</string>
+    <string name="settings_dynamic">Material You</string>
+    <string name="settings_dynamic_body">Použiť farby z tapety telefónu</string>
+    <string name="settings_general">Všeobecné</string>
+    <string name="settings_language">Jazyk</string>
+    <string name="settings_language_system">Podľa systému</string>
+    <string name="settings_about">O aplikácii</string>
+    <string name="settings_version">Verzia %1$s</string>
+    <string name="settings_account">Účet</string>
+    <string name="settings_signed_in">Prihlásený</string>
+    <string name="settings_sign_out_body">Odhlásiť sa zo Strava.cz v tomto zariadení</string>
+    <string name="sign_out">Odhlásiť sa</string>
+    <string name="sign_out_title">Odhlásiť sa?</string>
+    <string name="sign_out_body">Naozaj sa chcete odhlásiť zo Strava.cz? Uložené prihlasovacie údaje sa vymažú.</string>
+    <string name="cancel">Zrušiť</string>
+
+    <!-- Chyby API -->
+    <string name="err_enter_username">Zadaj používateľské meno.</string>
+    <string name="err_enter_password">Zadaj heslo.</string>
+    <string name="err_enter_canteen">Zadaj číslo jedálne.</string>
+    <string name="err_no_sid">Prihlásenie nevrátilo platnú reláciu (SID).</string>
+    <string name="err_no_s5url">Prihlásenie nevrátilo adresu služby jedálne (s5url).</string>
+    <string name="err_same_meal">To isté jedlo nie je možné zároveň objednať aj odhlásiť.</string>
+    <string name="err_meal_gone">Jedlo už nie je v aktuálnom jedálnom lístku: %1$s. Obnov jedálny lístok.</string>
+    <string name="err_cannot_order">Nedá sa objednať „%1$s“: %2$s</string>
+    <string name="err_cannot_cancel">Nedá sa odhlásiť „%1$s“: %2$s</string>
+    <string name="err_canteen_disallows">jedáleň zmenu nepovoľuje</string>
+    <string name="err_order_failed">Objednávku sa nepodarilo dokončiť: %1$s</string>
+    <string name="err_not_confirmed">Server zmenu nepotvrdil pre: %1$s. Obnov jedálny lístok.</string>
+    <string name="err_not_verified">Server zmeny prijal, ale nepodarilo sa overiť, že sú uložené: %1$s. Obnov jedálny lístok.</string>
+    <string name="err_unknown">neznáma chyba</string>
+    <string name="err_not_logged_in">Nie si prihlásený. Najprv sa prihlás.</string>
+    <string name="err_http">Strava.cz vrátila HTTP %1$d.</string>
+    <string name="err_invalid_json">Neplatná JSON odpoveď z %1$s (HTTP %2$d).</string>
+    <string name="err_timeout">Strava.cz neodpovedala v limite %1$d s pri požiadavke %2$s. Skontroluj pripojenie a skús to znova.</string>
+    <string name="err_rejected">Strava.cz požiadavku odmietla.</string>
+    <string name="err_menu_changed">Jedálny lístok sa medzitým zmenil. Obnov ho a vyber jedlo znova.</string>
+    <string name="restriction_closed">Uzávierka objednávok už prebehla.</string>
+    <string name="restriction_not_alone">Toto jedlo sa nedá objednať samostatne.</string>
+    <string name="restriction_no_cooking">V tento deň sa nevarí.</string>
+    <string name="restriction_other">Zmena nie je povolená (kód %1$s).</string>
+</resources>

@@ -152,18 +152,74 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.flow.collect
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.ui.platform.LocalResources
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.RestaurantMenu
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vasik96.nonweb.stravacz.api.IssuedMeal
+import com.vasik96.nonweb.stravacz.ui.InfoScreen
+import com.vasik96.nonweb.stravacz.ui.InfoState
+import com.vasik96.nonweb.stravacz.ui.IssuedScreen
+import com.vasik96.nonweb.stravacz.ui.Load
+import com.vasik96.nonweb.stravacz.ui.SettingsScreen
+import com.vasik96.nonweb.stravacz.ui.appLocale
+import com.vasik96.nonweb.stravacz.ui.money
+import com.vasik96.nonweb.stravacz.ui.rememberFormatter
+import com.vasik96.nonweb.stravacz.ui.reloading
+import com.vasik96.nonweb.stravacz.ui.atLeastRefreshTime
+import com.vasik96.nonweb.stravacz.ui.theme.AppSurfaces
+import com.vasik96.nonweb.stravacz.ui.theme.isDark
 
 
-// Formattery a locale se vytvoří jen jednou (dřív se vytvářely při každé rekompozici = lagy).
+// Meal names come from the canteen in Czech, so they are always matched in Czech.
 private val CS: Locale = Locale.forLanguageTag("cs-CZ")
-private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d. MMMM yyyy", CS)
 private const val LOW_BALANCE_THRESHOLD = 200.0
-
-private val DEADLINE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d. M. HH:mm", CS)
-
-private fun formatPrice(value: Double): String = "%.2f".format(CS, value)
+private const val CURRENCY = "Kč"
 
 private enum class Screen { Loading, Login, Menu }
+
+/** Bottom navigation destinations. */
+private enum class Tab(@StringRes val label: Int, val selectedIcon: ImageVector, val icon: ImageVector) {
+    Menu(R.string.nav_menu, Icons.Rounded.RestaurantMenu, Icons.Outlined.RestaurantMenu),
+    Issued(R.string.nav_issued, Icons.Rounded.FactCheck, Icons.Outlined.FactCheck),
+    Info(R.string.nav_info, Icons.Rounded.Info, Icons.Outlined.Info),
+    Settings(R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
+}
+
+/** Fade-through with a slight zoom, as in HaierAC: incoming grows in from 92 %, outgoing zooms past 104 %. */
+private fun tabTransform(back: Boolean): ContentTransform {
+    val enter = fadeIn(tween(250)) + scaleIn(tween(300), initialScale = if (back) 1.04f else 0.92f)
+    val exit = fadeOut(tween(150)) + scaleOut(tween(300), targetScale = if (back) 0.9f else 1.04f, transformOrigin = TransformOrigin.Center)
+    return enter togetherWith exit
+}
 
 /** Výběr jídel jednoho dne. Díky @Immutable + equals může DayCard přeskočit rekompozici. */
 @Immutable
@@ -174,7 +230,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            StravaTheme {
+            val settings by app.settings.state.collectAsStateWithLifecycle()
+            val s = settings ?: return@setContent
+            StravaTheme(themeMode = s.themeMode, dynamicColor = s.dynamicColor) {
+                // System bar icons follow the app theme, not the system one.
+                val dark = s.themeMode.isDark()
+                LaunchedEffect(dark) {
+                    val style = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                }
                 StravaApp()
             }
         }
@@ -186,7 +250,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun StravaApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val repository = remember { StravaRepository() }
+    // Texts for callbacks; the activity is recreated when the app language changes.
+    val resources = LocalResources.current
+    val repository = remember { StravaRepository(context) }
     val credentialStore = remember {
         CredentialStore(context.applicationContext)
     }
@@ -220,7 +286,6 @@ private fun StravaApp() {
 
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    var showLogoutDialog by remember { mutableStateOf(false) }
 
     val dirty = selected != original
 
@@ -248,18 +313,19 @@ private fun StravaApp() {
 
     fun formatChangeNotificationDesc(key: String, currentMealId: String?): String {
         val dateStr = key.substringBefore('|')
+        val locale = resources.configuration.locales[0]
         val formattedDate = try {
             LocalDate.parse(dateStr)
-                .format(DateTimeFormatter.ofPattern("EEEE d. M.", CS))
-                .replaceFirstChar { it.uppercase(CS) }
+                .format(DateTimeFormatter.ofPattern(resources.getString(R.string.format_day_notification), locale))
+                .replaceFirstChar { it.uppercase(locale) }
         } catch (_: Exception) {
             dateStr
         }
 
         return if (currentMealId == null) {
-            "Zaznamenáno odhlášení oběda na $formattedDate (mimo aplikaci)"
+            resources.getString(R.string.external_cancel, formattedDate)
         } else {
-            "Zaznamenána změna oběda na $formattedDate (mimo aplikaci)"
+            resources.getString(R.string.external_change, formattedDate)
         }
     }
 
@@ -270,10 +336,10 @@ private fun StravaApp() {
         val channelId = "strava_order_changes"
         val channel = NotificationChannel(
             channelId,
-            "Změny objednávek Strava.cz",
+            resources.getString(R.string.channel_changes),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Upozornění při změně obědu jídelnou nebo z jiného zařízení."
+            description = resources.getString(R.string.channel_changes_desc)
             enableVibration(true)
         }
         notificationManager.createNotificationChannel(channel)
@@ -324,8 +390,8 @@ private fun StravaApp() {
 
                         if (externalChanges.isNotEmpty()) {
                             val notifText = externalChanges.joinToString("\n")
-                            message = "Změna v jídelníčku:\n$notifText"
-                            sendExternalNotification(context, "Změna v jídelníčku!", notifText)
+                            message = resources.getString(R.string.menu_changed_message, notifText)
+                            sendExternalNotification(context, resources.getString(R.string.menu_changed_title), notifText)
                         }
                     }
 
@@ -338,7 +404,7 @@ private fun StravaApp() {
                 userName = repository.userName
             } catch (e: Exception) {
                 error = e.message
-                    ?: "Jídelníček se nepodařilo načíst."
+                    ?: resources.getString(R.string.menu_load_failed)
             } finally {
                 loading = false
             }
@@ -377,7 +443,7 @@ private fun StravaApp() {
 
                 refreshMenu()
             } catch (e: Exception) {
-                error = e.message ?: "Přihlášení selhalo."
+                error = e.message ?: resources.getString(R.string.login_failed)
                 loading = false
             }
         }
@@ -437,7 +503,7 @@ private fun StravaApp() {
             } catch (e: Exception) {
                 credentialStore.clear()
                 error = e.message
-                    ?: "Automatické přihlášení selhalo."
+                    ?: resources.getString(R.string.auto_login_failed)
                 loading = false
             }
         } else {
@@ -445,228 +511,324 @@ private fun StravaApp() {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            "Strava.cz",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (loggedIn) {
-                                "Jídelníček a objednávky"
-                            } else {
-                                "Přihlášení do jídelny"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    Surface(
-                        Modifier
-                            .padding(start = 12.dp, end = 8.dp)
-                            .size(42.dp),
-                        shape = RoundedCornerShape(15.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.Restaurant,
-                                null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (loggedIn) {
-                        IconButton(
-                            shapes = IconButtonDefaults.shapes(),
-                            onClick = { refreshMenu(fresh = true) },
-                            enabled = !loading
-                        ) {
-                            Icon(Icons.Default.Refresh, "Obnovit")
-                        }
+    // Issued and Info tabs: loaded when first opened, reloaded by pull to refresh.
+    var tab by rememberSaveable { mutableStateOf(Tab.Menu) }
+    var issued by remember { mutableStateOf<Load<List<IssuedMeal>>>(Load.Idle) }
+    var info by remember { mutableStateOf(InfoState()) }
 
-                        IconButton(
-                            shapes = IconButtonDefaults.shapes(),
-                            onClick = { showLogoutDialog = true },
-                            enabled = !loading
-                        ) {
-                            Icon(Icons.Default.Logout, "Odhlásit")
-                        }
+    fun failure(e: Exception) = e.message ?: resources.getString(R.string.err_unknown)
+
+    fun loadIssued() {
+        issued = issued.reloading()
+        scope.launch {
+            issued = try { Load.Ready(atLeastRefreshTime { repository.fetchIssued() }) } catch (e: Exception) { Load.Failed(failure(e)) }
+        }
+    }
+
+    fun loadStatement(month: java.time.YearMonth) {
+        info = info.copy(statementMonth = month, statement = info.statement.reloading())
+        scope.launch {
+            val result = try { Load.Ready(atLeastRefreshTime { repository.fetchStatement(month) }) } catch (e: Exception) { Load.Failed(failure(e)) }
+            // Ignore an answer for a month the user already left.
+            if (info.statementMonth == month) info = info.copy(statement = result)
+        }
+    }
+
+    fun loadInfo() {
+        info = info.copy(canteen = info.canteen.reloading(), account = info.account.reloading(), messages = info.messages.reloading())
+        scope.launch {
+            val result = try { Load.Ready(atLeastRefreshTime { repository.fetchCanteen() }) } catch (e: Exception) { Load.Failed(failure(e)) }
+            info = info.copy(canteen = result)
+        }
+        scope.launch {
+            val account = try { Load.Ready(atLeastRefreshTime { repository.fetchAccount() }) } catch (e: Exception) { Load.Failed(failure(e)) }
+            info = info.copy(account = account)
+            // Messages need the login id that the account details carry.
+            val messages = try { Load.Ready(repository.fetchMessages()) } catch (e: Exception) { Load.Failed(failure(e)) }
+            info = info.copy(messages = messages)
+        }
+        loadStatement(info.statementMonth)
+    }
+
+    LaunchedEffect(tab, loggedIn) {
+        if (!loggedIn) return@LaunchedEffect
+        if (tab == Tab.Issued && issued == Load.Idle) loadIssued()
+        if (tab == Tab.Info && info.canteen == Load.Idle) loadInfo()
+    }
+
+    fun signOut() {
+        scope.launch {
+            loading = true
+            runCatching { repository.logout() }
+
+            credentialStore.clear()
+            loggedIn = false
+            userName = null
+            days = emptyList()
+            selected = emptyMap()
+            original = emptyMap()
+            balance = null
+            password = ""
+            issued = Load.Idle
+            info = InfoState()
+            tab = Tab.Menu
+            loading = false
+        }
+    }
+
+    fun saveChanges() {
+        scope.launch {
+            loading = true
+            error = null
+
+            try {
+                // Locked so the worker can't report our own save as an external change.
+                val refreshed = OrderStateLock.mutex.withLock {
+                    repository.saveOrders(original, selected).also {
+                        orderStateStore.saveState(orderSnapshot(it))
                     }
                 }
-            )
-        },
-        bottomBar = {
-            if (loggedIn && dirty) {
-                Surface(
-                    tonalElevation = 3.dp,
-                    color = MaterialTheme.colorScheme.surfaceContainer
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        OutlinedButton(
-                            shapes = ButtonDefaults.shapes(),
-                            onClick = { selected = original },
-                            enabled = !loading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Zahodit")
-                        }
 
-                        Button(
-                            shapes = ButtonDefaults.shapes(),
-                            onClick = {
-                                scope.launch {
-                                    loading = true
-                                    error = null
+                message = resources.getString(R.string.changes_saved)
 
-                                    try {
-                                        // Locked so the worker can't report our own save as an external change.
-                                        val refreshed = OrderStateLock.mutex.withLock {
-                                            repository.saveOrders(original, selected).also {
-                                                orderStateStore.saveState(orderSnapshot(it))
-                                            }
-                                        }
+                days = refreshed
 
-                                        message = "Změny uloženy"
+                val state = selectionState(refreshed)
 
-                                        days = refreshed
-
-                                        val state =
-                                            selectionState(refreshed)
-
-                                        selected = state
-                                        original = state
-                                        balance = repository.balance
-                                        userName = repository.userName
-                                    } catch (e: Exception) {
-                                        error = e.message
-                                            ?: "Změny se nepodařilo uložit."
-                                    } finally {
-                                        loading = false
-                                    }
-                                }
-                            },
-                            enabled = !loading,
-                            modifier = Modifier.weight(1.4f)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Uložit změny")
-                        }
-                    }
-                }
-            }
-        }
-    ) { padding ->
-        val screen = when {
-            loggedIn -> Screen.Menu
-            loading -> Screen.Loading
-            else -> Screen.Login
-        }
-
-        // Plynulý přechod mezi přihlášením, načítáním a jídelníčkem.
-        AnimatedContent(
-            targetState = screen,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            transitionSpec = {
-                fadeIn(tween(durationMillis = 320, delayMillis = 90)) togetherWith
-                        fadeOut(tween(durationMillis = 180))
-            },
-            label = "screen"
-        ) { target ->
-            when (target) {
-                Screen.Loading -> LoadingScreen()
-
-                Screen.Menu -> MenuScreen(
-                    days = days,
-                    selected = selected,
-                    loading = loading,
-                    balance = balance,
-                    error = error,
-                    message = message,
-                    userName = userName,
-                    onSelect = onSelectMeal,
-                    onDismissMessage = { message = null },
-                    onRetry = { refreshMenu() }
-                )
-
-                Screen.Login -> LoginScreen(
-                    username,
-                    { username = it },
-                    password,
-                    { password = it },
-                    canteen,
-                    { canteen = it },
-                    rememberLogin,
-                    { rememberLogin = it },
-                    passwordVisible,
-                    { passwordVisible = it },
-                    loading,
-                    error,
-                    { doLogin() }
-                )
+                selected = state
+                original = state
+                balance = repository.balance
+                userName = repository.userName
+                // Balance and statement changed with the order.
+                if (info.account != Load.Idle) loadInfo()
+            } catch (e: Exception) {
+                error = e.message ?: resources.getString(R.string.save_failed)
+            } finally {
+                loading = false
             }
         }
     }
 
-    if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            icon = { Icon(Icons.Default.Logout, null) },
-            title = { Text("Odhlásit se?") },
-            text = {
-                Text("Opravdu se chcete odhlásit ze Strava.cz?")
-            },
-            confirmButton = {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = {
-                        showLogoutDialog = false
+    val screen = when {
+        loggedIn -> Screen.Menu
+        loading -> Screen.Loading
+        else -> Screen.Login
+    }
 
-                        scope.launch {
-                            loading = true
-                            runCatching { repository.logout() }
+    // Plynulý přechod mezi přihlášením, načítáním a aplikací.
+    AnimatedContent(
+        targetState = screen == Screen.Menu,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            fadeIn(tween(durationMillis = 320, delayMillis = 90)) togetherWith
+                    fadeOut(tween(durationMillis = 180))
+        },
+        label = "signedIn"
+    ) { signedIn ->
+        if (!signedIn) {
+            Scaffold(
+                topBar = { StravaTopBar(subtitle = stringResource(R.string.subtitle_login)) }
+            ) { padding ->
+                AnimatedContent(
+                    targetState = screen,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    transitionSpec = {
+                        fadeIn(tween(durationMillis = 320, delayMillis = 90)) togetherWith
+                                fadeOut(tween(durationMillis = 180))
+                    },
+                    label = "screen"
+                ) { target ->
+                    when (target) {
+                        Screen.Loading, Screen.Menu -> LoadingScreen()
 
-                            credentialStore.clear()
-                            loggedIn = false
-                            userName = null
-                            days = emptyList()
-                            selected = emptyMap()
-                            original = emptyMap()
-                            balance = null
-                            password = ""
-                            loading = false
-                        }
+                        Screen.Login -> LoginScreen(
+                            username,
+                            { username = it },
+                            password,
+                            { password = it },
+                            canteen,
+                            { canteen = it },
+                            rememberLogin,
+                            { rememberLogin = it },
+                            passwordVisible,
+                            { passwordVisible = it },
+                            loading,
+                            error,
+                            { doLogin() }
+                        )
                     }
-                ) {
-                    Text("Odhlásit")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = { showLogoutDialog = false }
-                ) {
-                    Text("Zůstat")
                 }
             }
-        )
+        } else {
+            // Predictive back from another tab returns to the menu.
+            BackHandler(enabled = tab != Tab.Menu) { tab = Tab.Menu }
+
+            Scaffold(
+                contentWindowInsets = WindowInsets(0),
+                containerColor = AppSurfaces.background,
+                bottomBar = {
+                    Column {
+                        AnimatedVisibility(
+                            visible = tab == Tab.Menu && dirty,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            SaveBar(
+                                loading = loading,
+                                onDiscard = { selected = original },
+                                onSave = { saveChanges() }
+                            )
+                        }
+                        NavigationBar {
+                            Tab.entries.forEach { destination ->
+                                val isSelected = destination == tab
+                                NavigationBarItem(
+                                    selected = isSelected,
+                                    onClick = { if (!isSelected) tab = destination },
+                                    icon = {
+                                        Icon(if (isSelected) destination.selectedIcon else destination.icon, contentDescription = null)
+                                    },
+                                    label = { Text(stringResource(destination.label)) }
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { padding ->
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier
+                        .padding(padding)
+                        .consumeWindowInsets(WindowInsets.navigationBars),
+                    transitionSpec = { tabTransform(back = targetState.ordinal < initialState.ordinal) },
+                    label = "tab"
+                ) { destination ->
+                    when (destination) {
+                        Tab.Menu -> Scaffold(
+                            contentWindowInsets = WindowInsets(0),
+                            topBar = {
+                                StravaTopBar(subtitle = stringResource(R.string.subtitle_menu)) {
+                                    IconButton(
+                                        shapes = IconButtonDefaults.shapes(),
+                                        onClick = { refreshMenu(fresh = true) },
+                                        enabled = !loading
+                                    ) {
+                                        Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
+                                    }
+                                }
+                            }
+                        ) { inner ->
+                            Box(Modifier.padding(inner)) {
+                                MenuScreen(
+                                    days = days,
+                                    selected = selected,
+                                    loading = loading,
+                                    balance = balance,
+                                    error = error,
+                                    message = message,
+                                    userName = userName,
+                                    onSelect = onSelectMeal,
+                                    onDismissMessage = { message = null },
+                                    onRetry = { refreshMenu() }
+                                )
+                            }
+                        }
+
+                        Tab.Issued -> IssuedScreen(state = issued, onRefresh = { loadIssued() })
+
+                        Tab.Info -> InfoScreen(
+                            state = info,
+                            onRefresh = { loadInfo() },
+                            onMonth = { loadStatement(it) }
+                        )
+
+                        Tab.Settings -> SettingsScreen(
+                            accountName = userName.orEmpty(),
+                            accountDetail = listOf(username, canteen).filter { it.isNotBlank() }.joinToString(" · "),
+                            onSignOut = { signOut() },
+                            snackbarHost = {}
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StravaTopBar(subtitle: String, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = {
+            Column {
+                Text(
+                    "Strava.cz",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        navigationIcon = {
+            Surface(
+                Modifier
+                    .padding(start = 12.dp, end = 8.dp)
+                    .size(42.dp),
+                shape = RoundedCornerShape(15.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.Restaurant,
+                        null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+        },
+        actions = actions
+    )
+}
+
+/** Discard / save bar above the navigation bar while the selection has unsaved changes. */
+@Composable
+private fun SaveBar(loading: Boolean, onDiscard: () -> Unit, onSave: () -> Unit) {
+    Surface(
+        tonalElevation = 3.dp,
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedButton(
+                shapes = ButtonDefaults.shapes(),
+                onClick = onDiscard,
+                enabled = !loading,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(stringResource(R.string.discard))
+            }
+
+            Button(
+                shapes = ButtonDefaults.shapes(),
+                onClick = onSave,
+                enabled = !loading,
+                modifier = Modifier.weight(1.4f)
+            ) {
+                Icon(Icons.Default.CheckCircle, null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.save_changes))
+            }
+        }
     }
 }
 
@@ -699,7 +861,7 @@ private fun LoadingScreen() {
             Spacer(Modifier.height(22.dp))
 
             Text(
-                "Dobré jídlo\nzačíná tady.",
+                stringResource(R.string.slogan),
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
@@ -781,7 +943,7 @@ private fun LoginScreen(
         Spacer(Modifier.height(20.dp))
 
         Text(
-            "Dobré jídlo\nzačíná tady.",
+            stringResource(R.string.slogan),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
@@ -795,7 +957,7 @@ private fun LoginScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Přihlaste se ke své školní jídelně.",
+                    stringResource(R.string.login_subtitle),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -823,7 +985,7 @@ private fun LoginScreen(
                     username,
                     onUsername,
                     Modifier.fillMaxWidth(),
-                    label = { Text("Uživatelské jméno") },
+                    label = { Text(stringResource(R.string.username)) },
                     leadingIcon = { Icon(Icons.Default.Person, null) },
                     singleLine = true,
                     colors = textFieldColors
@@ -833,7 +995,7 @@ private fun LoginScreen(
                     password,
                     onPassword,
                     Modifier.fillMaxWidth(),
-                    label = { Text("Heslo") },
+                    label = { Text(stringResource(R.string.password)) },
                     leadingIcon = { Icon(Icons.Default.Lock, null) },
                     singleLine = true,
                     visualTransformation = if (passwordVisible) {
@@ -849,8 +1011,8 @@ private fun LoginScreen(
                             }
                         ) {
                             Text(
-                                if (passwordVisible) "Skrýt"
-                                else "Zobrazit"
+                                if (passwordVisible) stringResource(R.string.hide)
+                                else stringResource(R.string.show)
                             )
                         }
                     },
@@ -864,7 +1026,7 @@ private fun LoginScreen(
                     canteen,
                     onCanteen,
                     Modifier.fillMaxWidth(),
-                    label = { Text("Číslo jídelny") },
+                    label = { Text(stringResource(R.string.canteen_number)) },
                     leadingIcon = {
                         Icon(Icons.Default.Restaurant, null)
                     },
@@ -880,11 +1042,11 @@ private fun LoginScreen(
 
                     Column {
                         Text(
-                            "Zapamatovat přihlášení",
+                            stringResource(R.string.remember_login),
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "Údaje jsou šifrované v zařízení",
+                            stringResource(R.string.remember_login_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -912,7 +1074,7 @@ private fun LoginScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CloudSync, null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Přihlásit se")
+                                Text(stringResource(R.string.sign_in))
                             }
                         }
                     }
@@ -946,14 +1108,14 @@ private fun MenuScreen(
             if (hasRealMeals(day)) {
                 true
             } else {
-                val isHoliday = day.meals.any { meal ->
+                val isHoliday = day.noSchool || day.meals.any { meal ->
                     isHolidayMeal(meal.name)
                 }
 
                 val previousDayHasRealMeals =
                     index > 0 && hasRealMeals(days[index - 1])
 
-                isHoliday && previousDayHasRealMeals
+                isHoliday && (previousDayHasRealMeals || holidayLines(day).isNotEmpty())
             }
         }
     }
@@ -991,10 +1153,6 @@ private fun MenuScreen(
             snackbar.showSnackbar(message)
             onDismissMessage()
         }
-    }
-
-    val dateFormatter = remember {
-        DateTimeFormatter.ofPattern("EEE d. M.", CS)
     }
 
     Scaffold(
@@ -1035,7 +1193,7 @@ private fun MenuScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Tento týden")
+                        Text(stringResource(R.string.this_week))
                     }
 
                     Button(
@@ -1048,7 +1206,7 @@ private fun MenuScreen(
                         enabled = isDalsiTydenEnabled,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Další týden")
+                        Text(stringResource(R.string.next_week))
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                     }
@@ -1091,7 +1249,7 @@ private fun MenuScreen(
                                     Text(
                                         userName
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: "Vítej!",
+                                            ?: stringResource(R.string.welcome),
                                         style = MaterialTheme
                                             .typography.titleMedium,
                                         color = MaterialTheme
@@ -1099,7 +1257,7 @@ private fun MenuScreen(
                                     )
 
                                     Text(
-                                        "Jídelníček",
+                                        stringResource(R.string.menu_title),
                                         style = MaterialTheme
                                             .typography.headlineMedium,
                                         fontWeight = FontWeight.Bold,
@@ -1124,10 +1282,11 @@ private fun MenuScreen(
                                             Modifier.width(8.dp)
                                         )
 
+                                        val balanceText = balance?.let {
+                                            stringResource(R.string.balance, money(it, CURRENCY))
+                                        } ?: stringResource(R.string.balance_unavailable)
                                         AnimatedContent(
-                                            targetState = balance?.let {
-                                                "Zůstatek ${formatPrice(it)} Kč"
-                                            } ?: "Zůstatek není dostupný",
+                                            targetState = balanceText,
                                             transitionSpec = { fadeIn() togetherWith fadeOut() },
                                             label = "balance"
                                         ) { text -> Text(text) }
@@ -1169,7 +1328,7 @@ private fun MenuScreen(
                             contentType = "empty"
                         ) {
                             Text(
-                                "Jídelníček je prázdný.",
+                                stringResource(R.string.menu_empty),
                                 style = MaterialTheme
                                     .typography.titleLarge,
                                 modifier = Modifier.animateItem()
@@ -1231,7 +1390,7 @@ private fun isPlaceholderMeal(name: String): Boolean {
     val normalized = name.trim().lowercase(CS)
 
     return normalized.matches(
-        Regex("""^(oběd|obed|polévka|polevka)\s*\d*$""")
+        Regex("""^(oběd|obed|polévka|polevka|polievka|jedlo)\s*\d*$""")
     ) || normalized.isBlank()
 }
 
@@ -1243,11 +1402,80 @@ private fun isHolidayMeal(name: String): Boolean {
             normalized.contains("nevaříme") ||
             normalized.contains("nevarime") ||
             normalized.contains("zavřeno") ||
-            normalized.contains("zavreno")
+            normalized.contains("zavreno") ||
+            normalized.contains("svátek") ||
+            normalized.contains("svatek") ||
+            // Slovak canteens
+            normalized.contains("nevarí sa") ||
+            normalized.contains("nevari sa") ||
+            normalized.contains("zatvorené") ||
+            normalized.contains("sviatok")
+}
+
+/** What the canteen wrote for a day off; see [com.vasik96.nonweb.stravacz.api.holidayLines]. */
+private fun holidayLines(day: MenuDay): List<String> =
+    com.vasik96.nonweb.stravacz.api.holidayLines(day.meals.filterNot { it.isSoup }.map { it.name })
+
+/** Day card for a holiday or a day the canteen does not cook: the day and its text, nothing to order. */
+@Composable
+private fun HolidayCard(dateLabel: String, lines: List<String>) {
+    val colors = MaterialTheme.colorScheme
+    val festive = lines.any { it.contains("svátek", true) || it.contains("svatek", true) }
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = colors.surfaceContainerHighest),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(colors.tertiaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (festive) Icons.Rounded.Celebration else Icons.Rounded.EventBusy,
+                    contentDescription = null,
+                    tint = colors.onTertiaryContainer
+                )
+            }
+
+            Spacer(Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = dateLabel,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = lines.firstOrNull() ?: stringResource(R.string.no_cooking),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.tertiary
+                )
+                lines.drop(1).forEach { line ->
+                    Text(line, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (lines.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.no_cooking),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun hasRealMeals(day: MenuDay): Boolean {
-    return day.meals.any { meal ->
+    return !day.noSchool && day.meals.any { meal ->
         !meal.isSoup &&
                 !isHolidayMeal(meal.name) &&
                 !isPlaceholderMeal(meal.name)
@@ -1264,8 +1492,17 @@ private fun DayCard(
 
 
 
-    val dateLabel = remember(day.date) {
-        day.date.format(DATE_FORMAT).replaceFirstChar { it.uppercase(CS) }
+    val locale = appLocale()
+    val dayFormat = rememberFormatter(R.string.format_day_full)
+    val deadlineFormat = rememberFormatter(R.string.format_deadline)
+    val dateLabel = remember(day.date, dayFormat) {
+        day.date.format(dayFormat).replaceFirstChar { it.uppercase(locale) }
+    }
+
+    // Holidays and days off: no meals to pick, just what the canteen wrote for the day.
+    if (day.noSchool) {
+        HolidayCard(dateLabel, holidayLines(day))
+        return
     }
 
     // Odstraní prázdné názvy jídel a sekce bez jídel.
@@ -1295,8 +1532,8 @@ private fun DayCard(
     }
 
     val deadline = day.deadline
-    val deadlineText = remember(deadline) {
-        deadline?.format(DEADLINE_FORMAT)
+    val deadlineText = remember(deadline, deadlineFormat) {
+        deadline?.format(deadlineFormat)
     }
 
     ElevatedCard(
@@ -1334,10 +1571,10 @@ private fun DayCard(
                         val passed = deadline.isBefore(LocalDateTime.now())
 
                         Text(
-                            text = (
-                                    if (passed) "Uzávěrka uplynula · "
-                                    else "Objednávat do "
-                                    ) + deadlineText,
+                            text = stringResource(
+                                if (passed) R.string.deadline_passed else R.string.order_until,
+                                deadlineText
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (passed) {
                                 MaterialTheme.colorScheme.error
@@ -1375,7 +1612,7 @@ private fun DayCard(
                 ) {
                     Icon(
                         Icons.Default.NoMeals,
-                        contentDescription = "Zrušit všechny objednávky tohoto dne",
+                        contentDescription = stringResource(R.string.cancel_day),
                         tint = if (canCancelDay) MaterialTheme.colorScheme.error
                         else Color.LightGray.copy(alpha = 0.35f)
                     )
@@ -1406,9 +1643,9 @@ private fun DayCard(
 
                         Text(
                             text = if (hasLunch) {
-                                "Polévka · součást objednaného obědu"
+                                stringResource(R.string.soup_with_lunch)
                             } else {
-                                "Polévka · žádný oběd není objednán"
+                                stringResource(R.string.soup_no_lunch)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1418,7 +1655,7 @@ private fun DayCard(
                     IconButton(shapes = IconButtonDefaults.shapes(), onClick = { imageQuery = "Polévka ${soup.name}" }) {
                         Icon(
                             Icons.Default.Image,
-                            contentDescription = "Zobrazit obrázky polévky ${soup.name}"
+                            contentDescription = stringResource(R.string.show_soup_images, soup.name)
                         )
                     }
                 }
@@ -1429,7 +1666,11 @@ private fun DayCard(
                 HorizontalDivider()
 
                 Text(
-                    text = type,
+                    text = when (type) {
+                        "Jídlo" -> stringResource(R.string.meal_group_main)
+                        "Polévka" -> stringResource(R.string.meal_group_soup)
+                        else -> type
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -1442,6 +1683,8 @@ private fun DayCard(
                 meals.forEach { meal ->
                     val enabled = canChange &&
                             (meal.id == ordered?.id || meal.canOrder)
+                    val price = meal.price?.let { money(it, CURRENCY) }
+                    val cannotChange = stringResource(R.string.cannot_change)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1475,14 +1718,14 @@ private fun DayCard(
                                     append(meal.variant)
 
                                     meal.price?.let {
-                                        append(" · ${formatPrice(it)} Kč")
+                                        append(" · $price")
                                     }
 
                                     if (!enabled) {
                                         append(
                                             " · ${
                                                 meal.restriction.ifBlank {
-                                                    "nelze změnit"
+                                                    cannotChange
                                                 }
                                             }"
                                         )
@@ -1499,7 +1742,7 @@ private fun DayCard(
                         ) {
                             Icon(
                                 Icons.Default.Image,
-                                contentDescription = "Zobrazit obrázky jídla ${meal.name}"
+                                contentDescription = stringResource(R.string.show_meal_images, meal.name)
                             )
                         }
 
@@ -1520,7 +1763,7 @@ private fun DayCard(
             },
             title = {
                 Text(
-                    text = "Obrázky: $mealName",
+                    text = stringResource(R.string.images_title, mealName),
                     style = MaterialTheme.typography.titleLarge
                 )
             },
@@ -1582,7 +1825,7 @@ private fun DayCard(
                         imageQuery = null
                     }
                 ) {
-                    Text("Zavřít")
+                    Text(stringResource(R.string.close))
                 }
             }
         )
@@ -1615,7 +1858,7 @@ private fun ErrorCard(
                 Spacer(Modifier.height(8.dp))
 
                 TextButton(shapes = ButtonDefaults.shapes(), onClick = onRetry) {
-                    Text("Zkusit znovu")
+                    Text(stringResource(R.string.retry))
                 }
             }
         }
@@ -1642,7 +1885,7 @@ private fun LowBalanceBadge() {
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                "Málo peněz – dobij kredit",
+                stringResource(R.string.low_balance),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold
             )
